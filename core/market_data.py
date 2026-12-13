@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time as clock, timedelta
 
 import pandas as pd
 
 from config import settings
 from core.client import get_client, is_ok
+from core.history_catalog import register_history_cache
 from core.instruments import Instrument
 
 log = logging.getLogger(__name__)
@@ -28,6 +29,11 @@ _intraday_fmt: str | None = None
 
 class DataFetchError(RuntimeError):
     """Dhan refused or failed a data request."""
+
+
+def last_candle_time(interval: int) -> clock:
+    """Latest start time a full session's final candle must reach."""
+    return (datetime(2000, 1, 1, 15, 30) - timedelta(minutes=interval)).time()
 
 
 def _empty() -> pd.DataFrame:
@@ -72,21 +78,29 @@ def _intraday_chunk(client, inst: Instrument, interval: int, start: date, end: d
 
 
 def fetch_intraday(
-    inst: Instrument, interval: int, start: date, end: date, pause: float = 0.6
+    inst: Instrument, interval: int, start: date, end: date, pause: float = 0.6,
+    on_chunk=None, newest_first: bool = False,
 ) -> pd.DataFrame:
     """Fetch intraday candles for [start, end], split into windows to respect API range limits."""
     if interval not in VALID_INTERVALS:
         raise ValueError(f"interval must be one of {VALID_INTERVALS}")
     client = get_client()
     frames = []
+    windows = []
     cursor = start
     while cursor <= end:
         chunk_end = min(cursor + timedelta(days=settings.INTRADAY_CHUNK_DAYS - 1), end)
+        windows.append((cursor, chunk_end))
+        cursor = chunk_end + timedelta(days=1)
+    if newest_first:
+        windows.reverse()
+    for number, (cursor, chunk_end) in enumerate(windows):
+        if number:
+            time.sleep(pause)
         log.info("intraday %s %sm  %s -> %s", inst.name, interval, cursor, chunk_end)
         frames.append(_intraday_chunk(client, inst, interval, cursor, chunk_end))
-        cursor = chunk_end + timedelta(days=1)
-        if cursor <= end:
-            time.sleep(pause)
+        if on_chunk and not frames[-1].empty:
+            on_chunk(frames[-1])
     return _tidy(frames, start, end)
 
 
@@ -133,10 +147,43 @@ def load_cached(inst: Instrument, interval: int | str) -> pd.DataFrame | None:
     return df[COLUMNS].astype("float64")
 
 
-def _fetch(inst: Instrument, interval: int | str, start: date, end: date) -> pd.DataFrame:
+def save_cached(
+    inst: Instrument,
+    interval: int | str,
+    frame: pd.DataFrame,
+) -> Path:
+    """Atomically save a candle cache and update its local inventory entry."""
+    path = cache_path(inst, interval)
+    if frame.empty:
+        return path
+    temporary_path = path.with_name(path.name + ".tmp")
+    try:
+        frame.to_csv(temporary_path)
+        temporary_path.replace(path)
+    finally:
+        if temporary_path.exists():
+            temporary_path.unlink()
+    register_history_cache(path, inst.name, interval, frame)
+    return path
+
+
+def align_close(
+    source: pd.DataFrame, target_index: pd.DatetimeIndex, *, daily: bool = False
+) -> pd.Series:
+    """Align another instrument's closes without filling missing intraday observations."""
+    if daily:
+        daily_close = source.groupby(source.index.date)["close"].last()
+        values = [daily_close.get(timestamp.date(), float("nan")) for timestamp in target_index]
+        return pd.Series(values, index=target_index, dtype="float64", name="close")
+    return source["close"].reindex(target_index).rename("close")
+
+
+def _fetch(
+    inst: Instrument, interval: int | str, start: date, end: date, **options
+) -> pd.DataFrame:
     if interval == "D":
         return fetch_daily(inst, start, end)
-    return fetch_intraday(inst, int(interval), start, end)
+    return fetch_intraday(inst, int(interval), start, end, **options)
 
 
 def get_history(inst: Instrument, interval: int | str, start: date, end: date) -> pd.DataFrame:
@@ -144,17 +191,38 @@ def get_history(inst: Instrument, interval: int | str, start: date, end: date) -
     cached = load_cached(inst, interval)
     parts = [cached] if cached is not None and not cached.empty else []
 
+    saved = cached
+
+    def keep(chunk: pd.DataFrame) -> None:
+        """Save each downloaded window so a later failure does not lose it."""
+        nonlocal saved
+        saved = chunk if saved is None else pd.concat([saved, chunk])
+        saved = saved[~saved.index.duplicated(keep="last")].sort_index()
+        save_cached(inst, interval, saved)
+
     if not parts:
-        parts.append(_fetch(inst, interval, start, end))
+        parts.append(_fetch(inst, interval, start, end, on_chunk=keep))
     else:
         first, last = cached.index[0].date(), cached.index[-1].date()
-        if start < first:
-            parts.append(_fetch(inst, interval, start, first))
-        if end >= last:  # re-fetch the last cached day so a partial day gets completed
-            parts.append(_fetch(inst, interval, last, end))
+        # Disjoint ranges are stretched to the cache, so no hidden gap is left.
+        if end < first:
+            parts.append(_fetch(inst, interval, start, first - timedelta(days=1),
+                                on_chunk=keep, newest_first=True))
+        elif start > last:
+            parts.append(_fetch(inst, interval, last + timedelta(days=1), end, on_chunk=keep))
+        else:
+            if start < first:
+                parts.append(_fetch(inst, interval, start, first - timedelta(days=1),
+                                    on_chunk=keep, newest_first=True))
+            partial = interval != "D" and cached.index[-1].time() < last_candle_time(int(interval))
+            if end > last:
+                resume = last if partial else last + timedelta(days=1)
+                parts.append(_fetch(inst, interval, resume, end, on_chunk=keep))
+            elif end == last and end == date.today() and interval != "D":
+                parts.append(_fetch(inst, interval, last, end))
 
     df = pd.concat([p for p in parts if not p.empty]) if any(not p.empty for p in parts) else _empty()
     df = df[~df.index.duplicated(keep="last")].sort_index()
     if not df.empty:
-        df.to_csv(cache_path(inst, interval))
+        save_cached(inst, interval, df)
     return _tidy([df], start, end)
