@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 
 from analysis.backtest import BacktestResult, calculate_metrics, empty_backtest
-from analysis.indicators import atr, ema, vwap
+from analysis.indicators import atr, ema, session_anchor, vwap
 from strategies.contracts import StrategyContext
 
 STRATEGY_NAME = "NIFTY ATM VWAP Squeeze (Trailing SL)"
@@ -56,132 +56,103 @@ def _simulate_trailing_options(
     """Simulate long option trades with breakeven + dynamic trailing stop-loss."""
     trades: list[dict] = []
     pos: dict | None = None
+    pending: dict | None = None  # signal seen; fill at the next candle's open
 
     cost_rate = (slippage_bps + fee_bps) / 10000.0
-    has_ce_strike = "strike" in ce.columns
-    has_pe_strike = "strike" in pe.columns
+    sides = {"CE": (ce, ce_risk), "PE": (pe, pe_risk)}
+
+    def strike_at(frame: pd.DataFrame, ts) -> float | None:
+        return float(frame.at[ts, "strike"]) if "strike" in frame.columns else None
+
+    def close(exit_time, exit_price: float, reason: str) -> None:
+        gross = exit_price - pos["entry_price"]
+        costs = (pos["entry_price"] + exit_price) * cost_rate
+        trades.append({
+            "entry_time": pos["entry_time"], "exit_time": exit_time,
+            "side": pos["side"], "strike": pos["strike"],
+            "entry_price": pos["entry_price"], "exit_price": exit_price,
+            "net_points": gross - costs, "exit_reason": reason,
+        })
 
     for ts, row in bars.iterrows():
         current_day = ts.normalize()
         current_time = ts.time()
 
-        # 1. Manage Open Position
-        if pos is not None:
-            opt_df = ce if pos["side"] == "CE" else pe
-            risk_series = ce_risk if pos["side"] == "CE" else pe_risk
-            has_strike = has_ce_strike if pos["side"] == "CE" else has_pe_strike
+        # 1. Fill the previous candle's signal, only in the same session and contract.
+        if pending is not None:
+            frame, _ = sides[pending["side"]]
+            if (pos is None and current_day == pending["day"] and current_time < EOD_EXIT
+                    and strike_at(frame, ts) == pending["strike"]):
+                entry_px = float(frame.at[ts, "open"])
+                pos = {
+                    **pending, "entry_time": ts, "entry_price": entry_px,
+                    "highest_high": entry_px,
+                    "stop_loss": entry_px - pending["init_risk"],
+                    "be_locked": False, "is_trailing": False,
+                    "last_close": entry_px, "last_time": ts,
+                }
+            pending = None
 
-            o_open = float(opt_df.at[ts, "open"])
-            o_high = float(opt_df.at[ts, "high"])
-            o_low = float(opt_df.at[ts, "low"])
-            o_close = float(opt_df.at[ts, "close"])
-            cur_strike = float(opt_df.at[ts, "strike"]) if has_strike else pos["strike"]
+        # 2. Manage the open position.
+        if pos is not None:
+            opt_df, risk_series = sides[pos["side"]]
+            o_open, o_high, o_low, o_close = (
+                float(opt_df.at[ts, c]) for c in ("open", "high", "low", "close"))
             cur_risk = float(risk_series.at[ts])
 
-            exit_price: float | None = None
-            exit_reason: str | None = None
-
-            # Check forced exits first: new day, EOD, or ATM strike roll
+            # A new session or ATM strike means this candle is not the held contract,
+            # so exit at the held contract's last mark.
             if current_day != pos["day"]:
-                exit_price, exit_reason = o_open, "session_roll"
-            elif has_strike and cur_strike != pos["strike"]:
-                exit_price, exit_reason = o_open, "strike_roll"
+                close(pos["last_time"], pos["last_close"], "session_roll")
+                pos = None
+            elif strike_at(opt_df, ts) != pos["strike"]:
+                close(pos["last_time"], pos["last_close"], "strike_roll")
+                pos = None
             elif o_low <= pos["stop_loss"]:
-                exit_price = min(o_open, pos["stop_loss"])
-                exit_reason = "trailing_sl" if pos["is_trailing"] else "stop_loss"
+                close(ts, min(o_open, pos["stop_loss"]),
+                      "trailing_sl" if pos["is_trailing"] else "stop_loss")
+                pos = None
             elif current_time >= EOD_EXIT:
-                exit_price, exit_reason = o_close, "eod_exit"
-
-            if exit_price is not None:
-                gross_pnl = exit_price - pos["entry_price"]
-                costs = (pos["entry_price"] + exit_price) * cost_rate
-                net_pnl = gross_pnl - costs
-                trades.append(
-                    {
-                        "entry_time": pos["entry_time"],
-                        "exit_time": ts,
-                        "side": pos["side"],
-                        "strike": pos["strike"],
-                        "entry_price": pos["entry_price"],
-                        "exit_price": exit_price,
-                        "net_points": net_pnl,
-                        "exit_reason": exit_reason,
-                    }
-                )
+                close(ts, o_close, "eod_exit")
                 pos = None
             else:
-                # Update trailing stop-loss using intrabar high
-                if o_high > pos["highest_high"]:
-                    pos["highest_high"] = o_high
-
+                pos["last_close"], pos["last_time"] = o_close, ts
+                # The raised stop applies from the next candle.
+                pos["highest_high"] = max(pos["highest_high"], o_high)
                 unrealized_r = (pos["highest_high"] - pos["entry_price"]) / pos["init_risk"]
 
-                # Step A: Lock breakeven + costs
                 if unrealized_r >= BREAKEVEN_TRIGGER_R and not pos["be_locked"]:
                     be_level = pos["entry_price"] * (1.0 + 2.0 * cost_rate)
                     if be_level > pos["stop_loss"]:
                         pos["stop_loss"] = be_level
                         pos["be_locked"] = True
 
-                # Step B: Trail below highest high using dynamic option risk
                 if unrealized_r >= TRAIL_START_R:
                     trail_dist = TRAIL_ATR_MULT * (
-                        cur_risk if np.isfinite(cur_risk) and cur_risk > 0 else pos["init_risk"]
-                    )
+                        cur_risk if np.isfinite(cur_risk) and cur_risk > 0
+                        else pos["init_risk"])
                     new_sl = pos["highest_high"] - trail_dist
                     if new_sl > pos["stop_loss"]:
                         pos["stop_loss"] = new_sl
                         pos["is_trailing"] = True
 
-        # 2. Check New Entries (if flat and within session window)
+        # 3. Look for a new signal when flat and inside the session window.
         if pos is None and SESSION_START <= current_time < SESSION_END:
-            if row["ce_entry_signal"]:
-                entry_px = float(ce.at[ts, "close"])
-                init_r = float(ce_risk.at[ts])
-                strike = float(ce.at[ts, "strike"]) if has_ce_strike else np.nan
-                pos = {
-                    "side": "CE",
-                    "day": current_day,
-                    "entry_time": ts,
-                    "strike": strike,
-                    "entry_price": entry_px,
-                    "init_risk": init_r,
-                    "highest_high": entry_px,
-                    "stop_loss": entry_px - init_r,
-                    "be_locked": False,
-                    "is_trailing": False,
-                }
-            elif row["pe_entry_signal"]:
-                entry_px = float(pe.at[ts, "close"])
-                init_r = float(pe_risk.at[ts])
-                strike = float(pe.at[ts, "strike"]) if has_pe_strike else np.nan
-                pos = {
-                    "side": "PE",
-                    "day": current_day,
-                    "entry_time": ts,
-                    "strike": strike,
-                    "entry_price": entry_px,
-                    "init_risk": init_r,
-                    "highest_high": entry_px,
-                    "stop_loss": entry_px - init_r,
-                    "be_locked": False,
-                    "is_trailing": False,
-                }
+            side = "CE" if row["ce_entry_signal"] else "PE" if row["pe_entry_signal"] else None
+            if side:
+                frame, risk_series = sides[side]
+                init_r = float(risk_series.at[ts])
+                if np.isfinite(init_r) and init_r > 0:
+                    pending = {"side": side, "day": current_day,
+                               "strike": strike_at(frame, ts), "init_risk": init_r}
 
-    if not trades:
-        return pd.DataFrame(
-            columns=[
-                "entry_time",
-                "exit_time",
-                "side",
-                "strike",
-                "entry_price",
-                "exit_price",
-                "net_points",
-                "exit_reason",
-            ]
-        )
-    return pd.DataFrame(trades)
+    if pos is not None:
+        close(pos["last_time"], pos["last_close"], "data_end")
+
+    return pd.DataFrame(trades, columns=[
+        "entry_time", "exit_time", "side", "strike", "entry_price", "exit_price",
+        "net_points", "exit_reason",
+    ])
 
 
 def run(context: StrategyContext) -> BacktestResult:
@@ -208,7 +179,7 @@ def run(context: StrategyContext) -> BacktestResult:
     # Indicators
     spot_fast = ema(s["close"], context.fast)
     spot_slow = ema(s["close"], context.slow)
-    spot_vwap = vwap(s)
+    spot_vwap = session_anchor(s)  # index volume is 0, so plain VWAP is NaN
     spot_atr = atr(s, context.atr_length)
 
     ce_vwap = vwap(ce)

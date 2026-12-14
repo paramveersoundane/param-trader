@@ -1,6 +1,7 @@
 """Build 1-minute candles from Dhan live ticks and append them to data/live/<date>/."""
 import csv
 import json
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -11,6 +12,8 @@ from config import settings
 
 IST = ZoneInfo("Asia/Kolkata")
 LIVE_DIR = settings.DATA_DIR / "live"
+DEPTH_FIELDS = ["time", "name", "expiry", "ltp", "atp", "oi", "total_buy", "total_sell",
+                "bid", "ask", "bid_qty5", "ask_qty5"]
 FIELDS = ["time", "open", "high", "low", "close", "volume", "strike", "expiry", "partial"]
 
 
@@ -32,12 +35,20 @@ class CandleRecorder:
         self.bars = {}  # security_id -> forming candle
         self.volume = {}  # security_id -> last cumulative day volume
         self.joined = set()  # ids whose current minute was seen from its start
+        self.depth = {}  # security_id -> latest 5-level book (Full packets only)
 
     def on_tick(self, data, now: datetime | None = None) -> None:
         if not isinstance(data, dict) or "LTP" not in data or "LTT" not in data:
             return
         now = now or datetime.now(IST)
         sid = int(data["security_id"])
+        # The book changes without trades, so keep it even when the last trade is old.
+        if sid in self.names and "depth" in data and "09:15" <= f"{now:%H:%M}" < "15:30":
+            self.depth[sid] = dict(
+                time=now.isoformat(), expiry=self.names[sid][2], ltp=float(data["LTP"]),
+                atp=float(data.get("avg_price", 0)), oi=data.get("OI", 0),
+                total_buy=data.get("total_buy_quantity", 0),
+                total_sell=data.get("total_sell_quantity", 0), levels=data["depth"])
         when = tick_time(data["LTT"], now)
         if sid not in self.names or when is None:
             return
@@ -101,6 +112,39 @@ class CandleRecorder:
         except PermissionError:
             pass  # Windows: the chart is reading it; the next snapshot retries
 
+    def snapshot_depth(self) -> None:
+        """Save the latest books for the chart page."""
+        if not self.depth:
+            return
+        out = {self.names[s][0]: d for s, d in list(self.depth.items())}
+        folder = self._folder(max(datetime.fromisoformat(d["time"]) for d in out.values()))
+        temp = folder / "depth.tmp"
+        temp.write_text(json.dumps(out))
+        try:
+            temp.replace(folder / "depth.json")
+        except PermissionError:
+            pass  # Windows: retried on the next snapshot
+
+    def log_depth(self) -> None:
+        """Append one summary row per book; depth history cannot be fetched later."""
+        now = datetime.now(IST)
+        if not self.depth or not "09:15" <= f"{now:%H:%M}" < "15:30":
+            return
+        path = self._folder(now) / "depth_log.csv"
+        new = not path.exists()
+        with path.open("a", newline="") as handle:
+            writer = csv.DictWriter(handle, DEPTH_FIELDS)
+            if new:
+                writer.writeheader()
+            for sid, book in list(self.depth.items()):
+                levels = book["levels"]
+                writer.writerow({
+                    **{k: book[k] for k in ("expiry", "ltp", "atp", "oi", "total_buy", "total_sell")},
+                    "time": now.isoformat(timespec="seconds"), "name": self.names[sid][0],
+                    "bid": levels[0]["bid_price"], "ask": levels[0]["ask_price"],
+                    "bid_qty5": sum(x["bid_quantity"] for x in levels),
+                    "ask_qty5": sum(x["ask_quantity"] for x in levels)})
+
     def flush(self) -> None:
         for sid, bar in self.bars.items():
             if datetime.now(IST) < bar["time"] + timedelta(minutes=1):
@@ -109,13 +153,24 @@ class CandleRecorder:
         self.bars.clear()
 
 
+def read_shared(read):
+    """Windows refuses a read while the file is being swapped in, so try again briefly."""
+    for attempt in range(20):
+        try:
+            return read()
+        except PermissionError:
+            if attempt == 19:
+                raise
+            time.sleep(0.05)
+
+
 def load_day(folder: Path, name: str, forming: bool = False) -> pd.DataFrame:
     """One instrument's recorded candles; a complete row beats a partial duplicate."""
     path = folder / f"{name}.csv"
-    frame = pd.read_csv(path) if path.exists() else pd.DataFrame(columns=FIELDS)
+    frame = read_shared(lambda: pd.read_csv(path)) if path.exists() else pd.DataFrame(columns=FIELDS)
     live = folder / "forming.json"
     if forming and live.exists():
-        row = json.loads(live.read_text()).get(name)
+        row = json.loads(read_shared(live.read_text)).get(name)
         if row:
             frame = pd.concat([frame, pd.DataFrame([row])])
     frame["time"] = pd.to_datetime(frame["time"], utc=True).dt.tz_convert(IST)

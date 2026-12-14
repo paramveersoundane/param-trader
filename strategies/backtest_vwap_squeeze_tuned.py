@@ -16,7 +16,7 @@ from analysis.backtest import (
     empty_backtest,
     simulate_atm_options,
 )
-from analysis.indicators import atr, ema, vwap
+from analysis.indicators import atr, ema, session_anchor, vwap
 from strategies.contracts import StrategyContext
 
 STRATEGY_NAME = "NIFTY ATM VWAP Pullback + Squeeze (Tuned)"
@@ -71,7 +71,7 @@ def run(context: StrategyContext) -> BacktestResult:
     # Indicators
     spot_fast = ema(s["close"], context.fast)
     spot_slow = ema(s["close"], context.slow)
-    spot_vwap = vwap(s)
+    spot_vwap = session_anchor(s)  # index volume is 0, so plain VWAP is NaN
     spot_atr = atr(s, context.atr_length)
 
     ce_vwap = vwap(ce)

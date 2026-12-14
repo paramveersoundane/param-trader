@@ -1,35 +1,27 @@
-"""Candles from the running recorder (scripts/record_live.py)."""
-import plotly.graph_objects as go
+"""Live NIFTY and option chart. Data comes from scripts/record_live.py. No orders."""
 import streamlit as st
 
-from core.live_recorder import LIVE_DIR, load_day
+from core import live_server, live_view
+
+
+@st.cache_resource
+def server_url() -> str:
+    return live_server.start()
+
 
 st.subheader("Live chart")
-days = sorted((p for p in LIVE_DIR.glob("*") if p.is_dir()), reverse=True)
-if not days:
-    st.info("Nothing recorded yet. Run: python scripts/record_live.py")
+try:
+    url = server_url()
+except OSError as exc:
+    st.error(f"Could not start the chart server on port {live_server.PORT}: {exc}")
     st.stop()
-folder = st.selectbox("Session", days, format_func=lambda p: p.name)
-names = sorted({p.stem for p in folder.glob("*.csv")} | {"NIFTY"})
-name = st.selectbox("Instrument", names, index=names.index("NIFTY"))
-minutes = st.radio("Minutes", [1, 3, 5], horizontal=True)
 
+if st.button("Load / repair from Dhan (7 days, five strikes around ATM)"):
+    try:
+        with st.spinner("Fetching candles"):
+            st.success(f"Candles saved: {live_view.backfill()}")
+    except Exception as exc:  # noqa: BLE001 - show API errors
+        st.error(f"Load failed: {exc}")
 
-@st.fragment(run_every=2)
-def draw() -> None:
-    bars = load_day(folder, name, forming=True)
-    if bars.empty:
-        st.info("Waiting for the first candle.")
-        return
-    shown = bars.resample(f"{minutes}min").agg(
-        {"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
-    figure = go.Figure(go.Candlestick(
-        x=shown.index, open=shown.open, high=shown.high, low=shown.low, close=shown.close))
-    figure.update_layout(height=550, xaxis_rangeslider_visible=False,
-                         uirevision=f"{folder.name}-{name}-{minutes}")
-    st.plotly_chart(figure, key="live")
-    st.caption(f"Last candle {shown.index[-1]:%H:%M}; "
-               f"{int(bars.partial.sum())} partial minute(s).")
-
-
-draw()
+st.iframe(url, height=1150)
+st.caption(f"Open full screen: {url}")

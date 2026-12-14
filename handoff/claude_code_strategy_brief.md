@@ -1,98 +1,91 @@
-# Claude Code Handoff: NIFTY Strategy Backtest
+# Handoff: param-trader (NIFTY weekly option buying)
 
-Prepared: 2026-12-12
+Updated: 2026-12-14. Written from the code in the two source ZIPs plus this update.
 
-## Purpose
+## 1. Purpose
 
-Review the NIFTY options strategy backtest and make it reliable using the historical
-data already cached in the original `param-trader` workspace. Reuse complete local
-sessions and fetch only fields or sessions that are actually missing. Do not solve
-missing inputs by re-downloading the whole history.
+Python/Streamlit portal on DhanHQ: backtest, record live data, analyse it with India VIX,
+show signals and, only after owner approval, place orders with a trailing stop-loss.
 
-## What is already built
+## 2. What the code has
 
-- Streamlit strategy selection from Python files in `strategies/`.
-- A shared `StrategyContext` and backtest result contract.
-- NIFTY spot and rolling ATM weekly CE/PE one-minute CSV caches, aggregated to
-  three-minute bars for strategy runs.
-- Wilder ATR, EMA, VWAP, previous-session pivots, stop/target execution, per-unit
-  premium P&L, and configurable fees/slippage.
-- A local historical-data index at `data/history_index.json`.
-- Per-strategy saved result snapshots and compact LLM summaries.
-- A rolling-option cache parser that can retain the returned per-candle `spot` and
-  `strike`; a position is closed at the last available mark when its strike changes.
+- Market Portal, Historical Data, Live Signals and Live Chart pages.
+- `scripts/record_live.py`: NIFTY and ATM +/-10 CE/PE, 1-minute candles, 5-level depth,
+  `depth_log.csv` every 5 seconds.
+- Live chart server on 127.0.0.1:8765; NIFTY and option candles, EMA 9/20, VWAP, strategy
+  markers, depth, and a REST backfill button.
+- Seven strategy files.
+- Session report and charge-aware evaluation (new).
 
-The active strategy is `backtest_orb_vwap_momentum.PY` (Filtered Pivot Reversal).
-`backtest_n.py` is the editable EMA/VWAP + support/resistance strategy. Both use the
-shared simulator.
+## 3. Mismatch to resolve first
 
-## Existing local historical data
+The source ZIPs do not match the earlier description of the live chart:
 
-The original workspace has a broader local `data/` library. Its index currently lists:
+- The recorder in them does not record India VIX (the optional fix adds it).
+- The backfill fetches NIFTY and one strike, with no VIX.
+- `core/live_chart.html` was not in them (only Python was packaged), so the chart page,
+  paper orders, signal text and browser indicators were not reviewed.
 
-- NIFTY 1-minute: 2025-12-12 through 2026-12-11, 92,394 rows.
-- Rolling ATM CE 1-minute: same date span, 92,790 rows across 245 sessions;
-  strike metadata is complete.
-- Rolling ATM PE 1-minute: same date span, 92,790 rows across 245 sessions;
-  strike metadata is complete.
-- Additional NIFTY 5/15-minute caches, selected option-contract 5-minute caches,
-  a Dhan security master, and India VIX metadata.
+Check whether `param_trader_live_chart_v2.zip` and `param_trader_signal_banner.zip` were
+applied. The packaging script now includes `core/*.html`.
 
-The CE/PE CSVs previously contained OHLCV only, which is why the roll-aware backtest
-asked for strike metadata. The cache-first backfill has now completed for all 245
-indexed sessions on both sides. The local cache reports complete strike metadata for
-CE and PE; no further historical fetch is required for this backtest input.
+## 4. Changed in this update
 
-## Local execution check
+- `vwap_squeeze`, `vwap_squeeze_tuned`, `vwap_trailing` used NIFTY VWAP. Index volume is
+  documented as 0, which makes that VWAP empty, so they could not signal. They now fall
+  back to the running average price (not a true VWAP).
+- `vwap_trailing`: exited a rolled strike at the new strike's price, and filled entries at
+  the signal candle's close. It now exits at the held strike's last close and fills at the
+  next open. Its earlier results are not comparable.
+- `backtest_orb_vwap_momentum` renamed to `.py`.
+- Charges added (`analysis/costs.py`): Rs 20 per order, STT 0.15% on sell, exchange
+  0.03553% per side, SEBI, stamp 0.003% on buy, GST 18%. Lot size 65.
+- Phase 1 report: `scripts/analyze_sessions.py`.
+- Fixed the timestamp test that failed on some pandas versions (seen on 3.0.6).
+- Optional recorder fix: records until 15:40 (F&O close since 2026-08-03), adds India VIX,
+  restarts a stopped feed, adds strikes as NIFTY moves, marks the first candle after a
+  gap partial, stops logging stale depth, and looks up contracts without rescanning the
+  whole instrument list.
 
-On 2026-12-12, both discovered strategy scripts ran against the local one-year caches
-with no Dhan request, using the default zero-fee/zero-slippage settings:
+## 5. Status of the phases
 
-- `backtest_n`: 30,632 aligned 3-minute bars, 38 trades, -208.31 net premium points/unit.
-- `backtest_orb_vwap_momentum`: 30,632 aligned 3-minute bars, 56 trades, -222.06 net
-  premium points/unit.
+| Phase | State |
+|---|---|
+| 1 Data analysis | Report built; not yet run on real data. OI and depth not in it. |
+| 2 Strategy | Charges done. No new VIX strategy: choose it from real report results. |
+| 3 Chart confirmation | Not started. Needs the current `live_chart.html`. |
+| 4 Live orders | Not started. Needs owner approval, static IP, and request protection on the local server. |
 
-These are simulator outputs, not a claim of profitability. Re-evaluate the strategy
-logic and rolling-contract assumptions before drawing conclusions.
+## 6. Checks
 
-The primary ZIP intentionally does not contain `data/`, CSVs, saved backtest results,
-or `.env`. The supplemental `claude_code_strategy_remaining_python.zip` contains the
-project's remaining Python source and test files not present in the primary ZIP,
-including `app/option_panel.py` and `app/option_chart.py`. Share both ZIPs for the
-complete Python source handoff. Claude Code should use the local library if operating
-in the original workspace. The inventory is `data/history_index.json`.
+- 81 tests pass with the overlay; 85 with the recorder fix (pandas 3.0.6 and 3.1.2).
+- Evaluation and report scripts ran on random synthetic data only; that proves they run,
+  nothing about profit.
+- Recorder loop ran against a fake feed (start and one reconnect).
+- Not tested: real Dhan connection, real data, Windows, the browser chart.
 
-## Important data limitation
+## 7. Limitations
 
-Dhan's expired-options endpoint used here is rolling ATM, not an archive of a single
-fixed option security ID/expiry. The returned strike identifies the contract represented
-by each candle. The simulator must not use a new strike's OHLC to close an old-strike
-position; it closes at the last valid old-strike mark. Do not describe this as continuous
-fixed-contract history.
+- Rolling ATM history is not one contract. Trades are cut when the strike changes, and a
+  3-minute candle with a change is only recognised after it closes. Treat backtests as rough.
+  Fixed-strike data from the recorder is better.
+- Earlier reported zero-cost losses: `backtest_n` -208.31, `orb_vwap_momentum` -222.06
+  premium points. No strategy here has been shown to be profitable.
+- Data after 2026-08-01 has been looked at already, so it is not an unseen test set.
+- Cache completeness checks still assume a 15:30 close. Check what Dhan history returns
+  for 15:30-15:39.
+- Depth history exists only from what the recorder saves.
+- Charges and lot size change; compare with a contract note and the instrument master.
 
-## Slippage
+## 8. Next steps
 
-Slippage is an assumed adverse execution cost, in basis points per side. One basis point
-is 0.01%; the default is 0. At 10 bps and a premium of 100, a long trade models entry at
-100.10 and exit at 99.90. Fees are separate. P&L is premium points per unit, not
-lot-adjusted.
+1. Record full sessions and compare prices with the Dhan app.
+2. Run the report with VIX; look only at rows marked `ok`.
+3. Fix one VIX-filtered rule in advance, then test it on sessions recorded afterwards.
+4. Paper trade before discussing Phase 4.
 
-## Request for Claude Code
+## 9. Working rules
 
-1. Inspect the included strategy, simulator, cache, UI gate, and focused tests.
-2. Confirm the strategy consumes the existing local history and identify any missing
-   metadata before proposing more fetches.
-3. Keep the implementation cache-first and narrowly scoped. Preserve successful cached
-   sessions if a later request fails.
-4. Add or update focused tests for any behavior changed, then report test results and
-   exact remaining data gaps.
-5. Do not place orders, expose credentials, include local data in generated archives,
-   or make network requests without the workspace owner's explicit approval.
-
-The bundle is a focused source-and-test handoff, not a complete runnable clone of the
-application. The original workspace remains the source of truth for other app modules
-and local historical data.
-
-
-Also i want to use this on live feed from dhan api .
-
+- Read existing code first. Change backtest behaviour only to fix a stated error.
+- Show the feature list before building a new phase. Add tests; say what was not tested.
+- No real orders, credentials or local data in archives.

@@ -225,6 +225,18 @@ def vwap(df: pd.DataFrame) -> pd.Series:
     return cum_pv / cum_v.where(cum_v > 0)
 
 
+def session_anchor(df: pd.DataFrame) -> pd.Series:
+    """Session VWAP, or the running average typical price where there is no volume.
+
+    Index candles (NIFTY) report zero volume, so their VWAP is always NaN. The
+    fallback is a time-weighted average, not a true VWAP.
+    """
+    typical = (df["high"] + df["low"] + df["close"]) / 3
+    average = typical.groupby(df.index.date).expanding().mean().droplevel(0)
+    weighted = vwap(df)
+    return weighted.where(weighted.notna(), average.reindex(df.index))
+
+
 def volume_profile(
     df: pd.DataFrame, bins: int = 24, value_area_pct: float = 0.70
 ) -> VolumeProfile:

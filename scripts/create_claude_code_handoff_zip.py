@@ -27,7 +27,7 @@ FILES = (
     Path("core") / "option_history.py",
     Path("strategies") / "__init__.py",
     Path("strategies") / "backtest_n.py",
-    Path("strategies") / "backtest_orb_vwap_momentum.PY",
+    Path("strategies") / "backtest_orb_vwap_momentum.py",
     Path("strategies") / "contracts.py",
     Path("strategies") / "registry.py",
     Path("strategies") / "results.py",
@@ -75,6 +75,8 @@ def create_supplemental_archive() -> Path:
         if path.is_file()
     }
     source_files.update(path.relative_to(ROOT) for path in ROOT.glob("*.py"))
+    # The live chart page is not Python but the project does not work without it.
+    source_files.update(path.relative_to(ROOT) for path in (ROOT / "core").glob("*.html"))
     remaining = sorted(source_files - included, key=lambda path: path.as_posix())
     return _write_archive(SUPPLEMENTAL_OUTPUT, remaining)
 

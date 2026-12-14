@@ -10,7 +10,7 @@ from dhanhq import DhanContext, MarketFeed
 
 from config import settings
 from core.instrument_master import (load_security_master, option_expiries,
-                                    resolve_option_contract)
+                                    resolve_option_contract, restore_india_vix)
 from core.live_recorder import IST, CandleRecorder
 
 STRIKES_EACH_SIDE = 10
@@ -25,6 +25,13 @@ def main() -> None:
     expiry = min(e for e in option_expiries(master) if e >= today)
     recorder = CandleRecorder({13: ("NIFTY", "", "")})
     subscribed = False
+    instruments = [(MarketFeed.IDX, "13", MarketFeed.Ticker)]
+    vix = restore_india_vix()
+    if vix:
+        recorder.names[int(vix.security_id)] = ("VIX", "", "")
+        instruments.append((MarketFeed.IDX, str(vix.security_id), MarketFeed.Ticker))
+    else:
+        print("India VIX not found; fetch it from the Market Portal.")
 
     def on_message(feed, data):
         nonlocal subscribed
@@ -39,7 +46,7 @@ def main() -> None:
                     contract = resolve_option_contract(master, expiry, strike, side)
                     sid = int(contract.security_id)
                     recorder.names[sid] = (f"{side}_{strike:g}", strike, expiry.isoformat())
-                    extra.append((MarketFeed.NSE_FNO, str(sid), MarketFeed.Quote))
+                    extra.append((MarketFeed.NSE_FNO, str(sid), MarketFeed.Full))
             feed.subscribe_symbols(extra)
             subscribed = True
             print(f"Recording ATM {atm} +/-{STRIKES_EACH_SIDE}, expiry {expiry}")
@@ -50,13 +57,18 @@ def main() -> None:
 
     feed = MarketFeed(
         DhanContext(settings.DHAN_CLIENT_ID, settings.DHAN_ACCESS_TOKEN),
-        [(MarketFeed.IDX, "13", MarketFeed.Ticker)],
+        instruments,
         "v2", on_message=on_message, on_error=on_error)
     thread = feed.start()
     try:
+        ticks = 0
         while thread.is_alive() and f"{datetime.now(IST):%H:%M}" < "15:31":
             time.sleep(1)
             recorder.snapshot()
+            recorder.snapshot_depth()
+            ticks += 1
+            if ticks % 5 == 0:
+                recorder.log_depth()
     except KeyboardInterrupt:
         pass
     finally:

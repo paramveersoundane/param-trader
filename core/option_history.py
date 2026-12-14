@@ -175,7 +175,8 @@ def _frame(payload: object, option_type: str) -> pd.DataFrame:
             "Dhan's rolling-option response is missing: " + ", ".join(sorted(missing))
         )
     try:
-        index = pd.to_datetime(timestamps, unit="s", utc=True).tz_convert(IST)
+        # Same unit as a CSV reload, so cached and fresh frames compare equal.
+        index = pd.to_datetime(timestamps, unit="s", utc=True).tz_convert(IST).as_unit("us")
         frame = pd.DataFrame(
             {column: payload[column] for column in _OPTION_CACHE_COLUMNS},
             index=index,

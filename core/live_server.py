@@ -1,0 +1,90 @@
+"""Localhost-only server for the live chart. Serves market data, never credentials."""
+import json
+import secrets
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from core import live_orders, live_view, paper_trades
+
+PORT = 8765
+TOKEN = secrets.token_hex(16)  # only our own page can read it
+PAGE = Path(__file__).with_name("live_chart.html")
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.headers.get("Host") not in (f"127.0.0.1:{PORT}", f"localhost:{PORT}"):
+            return self.send_error(403)
+        url = urlparse(self.path)
+        query = {k: v[0] for k, v in parse_qs(url.query).items()}
+        try:
+            if url.path == "/":
+                return self.reply(PAGE.read_bytes().replace(b"__TOKEN__", TOKEN.encode()),
+                                  "text/html; charset=utf-8")
+            if url.path == "/ip":
+                try:
+                    data = live_orders.ip_status()
+                except Exception as exc:  # noqa: BLE001 - show the real reason
+                    data = {"error": str(exc)[:200]}
+            elif url.path == "/real":
+                data = live_orders.status()
+            elif url.path == "/trades":
+                data = paper_trades.load()
+            elif url.path == "/meta":
+                data = live_view.contracts()
+            elif url.path == "/data" and query.get("side") in ("CE", "PE"):
+                data = live_view.payload(
+                    query["side"], int(query["strike"]), query.get("expiry", ""),
+                    3 if query.get("min") == "3" else 1, query.get("strategy", ""),
+                    held=query.get("held", ""))
+            else:
+                return self.send_error(404)
+            self.reply(json.dumps(data, default=float).encode(), "application/json")
+        except Exception as exc:  # noqa: BLE001 - file may be mid-write; page retries
+            print(f"Chart server error: {exc!r}")
+            self.send_error(500, type(exc).__name__)
+
+    def do_POST(self):
+        # JSON content type forces a CORS preflight, so other web pages cannot post here.
+        if (self.headers.get("Host") not in (f"127.0.0.1:{PORT}", f"localhost:{PORT}")
+                or self.headers.get("Content-Type") != "application/json"
+                or self.path not in ("/trades", "/real", "/real-cancel", "/ip")):
+            return self.send_error(403)
+        try:
+            body = self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 4096))
+            body = json.loads(body)
+            if self.path != "/trades" and self.headers.get("X-Token") != TOKEN:
+                return self.send_error(403)
+            if self.path == "/trades":
+                data = paper_trades.save(body)
+            else:
+                try:
+                    if self.path == "/ip":
+                        data = {"message": live_orders.register_ip(str(body["ip"]))}
+                    else:
+                        data = (live_orders.place(body) if self.path == "/real"
+                            else live_orders.cancel(str(body["order_id"])) or {})
+                except live_orders.Blocked as exc:
+                    data = {"blocked": str(exc)}
+            self.reply(json.dumps(data).encode(), "application/json")
+        except Exception as exc:  # noqa: BLE001 - report to the page
+            self.send_error(400, type(exc).__name__)
+
+    def reply(self, body: bytes, kind: str):
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+def start() -> str:
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{PORT}/"

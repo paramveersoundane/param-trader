@@ -81,3 +81,6 @@ option-chain snapshot is live.
 . On a market day, start these in two terminals from the project folder:
 python scripts/record_live.py
 streamlit run app/streamlit_app.py
+
+
+npx skills add dhan-oss/dhanhq-skills --skill dhanhq
