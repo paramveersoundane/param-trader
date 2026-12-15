@@ -33,6 +33,9 @@ table{width:100%;text-align:right;border-collapse:collapse} textarea{width:100%;
 <div class="row">Trail <input type="number" id="trail" value="0" min="0"></div>
 <div id="preview"></div>
 <div class="row"><button id="realBuy" style="width:100%;border-color:#e5534b" disabled>Place REAL order</button></div>
+<div style="border-top:1px solid #444;padding-top:6px;margin-bottom:6px"><b>Waiting limit (buy lower)</b>
+<div class="row">Price <input type="number" id="wl" step="0.05"></div><div id="wPreview"></div>
+<div class="row"><button id="waitBuy" style="width:100%" disabled>Place WAITING order</button></div></div>
 <div id="realMsg"></div><div id="openList"></div>
 <div class="row"><button id="ipCheck">Check IP</button></div><div id="ipInfo"></div></div>
 </div></div>
@@ -172,7 +175,7 @@ async function loadTrades() {
 let armed = null, typed = false, real = {enabled: false, trades: []};
 const post = (url, body) => fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Token': '__TOKEN__'}, body: JSON.stringify(body)}).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
 const todayIST = () => new Date().toLocaleDateString('en-CA', {timeZone: 'Asia/Kolkata'});
-function disarm() { armed = null; $('realBuy').textContent = 'Place REAL order'; }
+function disarm() { armed = null; $('realBuy').textContent = 'Place REAL order'; $('waitBuy').textContent = 'Place WAITING order'; }
 function preview() {
   const q = data?.quote, ok = q?.live && q.levels;
   if (ok && !typed && document.activeElement !== $('rl')) $('rl').value = (+q.levels[0].ask_price).toFixed(2);
@@ -180,23 +183,36 @@ function preview() {
   $('what').textContent = `BUY ${strike} ${side} · ${meta?.expiry || ''}`;
   $('preview').innerHTML = ok && limit ? `Stop <span class="r">${(limit - sl).toFixed(2)}</span> · Target <span class="g">${(limit + tg).toFixed(2)}</span> · Trail ${+$('trail').value || 'off'}<br>Planned loss ≈ Rs ${(sl * 65).toFixed(0)} + charges` : 'Waiting for a live price.';
   $('realBuy').disabled = !real.enabled || !!real.error || !ok;
+  const w = +$('wl').value;
+  $('wPreview').innerHTML = w ? `Stop <span class="r">${(w - sl).toFixed(2)}</span> · Target <span class="g">${(w + tg).toFixed(2)}</span> (SL, Tgt, Trail from above)` : 'Fills only if the price falls to this.';
+  $('waitBuy').disabled = $('realBuy').disabled || !(w > 0);
 }
 async function loadReal() {
   real = await (await fetch('real')).json();
-  $('realState').textContent = !real.enabled ? 'OFF. Add LIVE_ORDERS=1 to .env and restart.' : real.error || `ON · Realised today Rs ${real.realised.toFixed(0)}`;
+  $('realState').textContent = !real.enabled ? 'OFF. Add LIVE_ORDERS=1 to .env and restart.' : real.error || '';
+  if (real.enabled && !real.error) $('realState').innerHTML = `ON · Today: gross Rs ${real.realised.toFixed(0)}, charges ≈ Rs ${real.charges.toFixed(0)}<br><b class="${real.net >= 0 ? 'g' : 'r'}">Net ≈ Rs ${real.net.toFixed(0)}</b>`;
   $('openList').innerHTML = real.trades.filter(t => t.open).map(t => `<div class="box"><b>${t.name}</b> ${t.status}<br>Qty ${t.qty} @ ${t.entry}<br>SL ${t.sl} · Tgt ${t.target} · Trail ${t.trail || 0}${t.status === 'PENDING' ? `<br><button data-id="${t.order_id}">Cancel entry</button>` : ''}</div>`).join('') || (real.enabled ? 'No open live trade.' : '');
   drawLive();
+}
+function closedTable() {
+  const rows = real.closed || [], cols = ['time','name','qty','buy','sell','gross','charges','net'];
+  if (!rows.length) return '';
+  const sum = k => rows.reduce((a, r) => a + r[k], 0);
+  return `<p><b>Closed today</b> (from Dhan trade book; charges estimated)</p><table><tr>${cols.map(c => `<th>${c}</th>`).join('')}</tr>` +
+    [...rows].reverse().map(r => `<tr>${cols.map(c => `<td class="${c === 'net' ? (r.net >= 0 ? 'g' : 'r') : ''}">${r[c]}</td>`).join('')}</tr>`).join('') +
+    `<tr><th colspan="5">Total closed</th><th>${sum('gross').toFixed(0)}</th><th>${sum('charges').toFixed(0)}</th><th>${sum('net').toFixed(0)}</th></tr></table><p>Orders</p>`;
 }
 function drawLive() {
   const only = $('today').checked, cols = ['time','name','qty','entry','sl','target','trail','status'];
   const rows = real.trades.filter(t => !only || t.time.startsWith(todayIST()));
-  $('liveList').innerHTML = rows.length ? `<table><tr>${cols.map(c => `<th>${c}</th>`).join('')}</tr>` + rows.map(t => `<tr>${cols.map(c => `<td>${t[c] ?? ''}${c === 'status' && t.error ? ' ' + t.error : ''}</td>`).join('')}</tr>`).join('') + '</table>' : 'No live trades.';
+  $('liveList').innerHTML = closedTable() + (rows.length ? `<table><tr>${cols.map(c => `<th>${c}</th>`).join('')}</tr>` + rows.map(t => `<tr>${cols.map(c => `<td>${t[c] ?? ''}${c === 'status' && t.error ? ' ' + t.error : ''}</td>`).join('')}</tr>`).join('') + '</table>' : 'No live trades.');
 }
-$('realBuy').onclick = async () => {
-  if (!armed) {
-    const order = {id: Date.now(), name: `${side}_${strike}`, expiry: meta.expiry, limit: +$('rl').value, sl: +$('rsl').value, target: +$('rtg').value, trail: +$('trail').value};
+async function send(button, limit, waiting) {
+  if (!armed || armed.waiting !== waiting) {
+    disarm();
+    const order = {id: Date.now(), name: `${side}_${strike}`, expiry: meta.expiry, waiting, limit, sl: +$('rsl').value, target: +$('rtg').value, trail: +$('trail').value};
     armed = order; $('realMsg').textContent = '';
-    $('realBuy').textContent = `CLICK AGAIN: BUY ${strike} ${side} @ ${order.limit.toFixed(2)}`;
+    button.textContent = `CLICK AGAIN: BUY ${strike} ${side} @ ${order.limit.toFixed(2)}`;
     setTimeout(() => { if (armed === order) disarm(); }, 5000);
     return;
   }
@@ -204,10 +220,16 @@ $('realBuy').onclick = async () => {
   const order = armed; disarm(); $('realMsg').textContent = 'Sending…';
   try {
     const r = await post('real', order);
-    $('realMsg').textContent = r.blocked ? `NOT SENT: ${r.blocked}` : `${r.status} ${r.order_id} ${r.message}`;
-  } catch (err) { $('realMsg').textContent = 'No reply. CHECK THE DHAN APP before trying again.'; }
+    $('realMsg').textContent = r.blocked ? `NOT SENT: ${r.blocked}` : r.error ? r.error : `${r.status} ${r.order_id} ${r.message}`;
+  } catch (err) {
+    $('realMsg').textContent = err.message === '403' ? 'NOT SENT: this page is out of date. Press Ctrl+F5, then try again.'
+      : `No reply (${err.message}). CHECK THE DHAN APP before trying again.`;
+  }
   loadReal();
-};
+}
+$('realBuy').onclick = () => send($('realBuy'), +$('rl').value, false);
+$('waitBuy').onclick = () => send($('waitBuy'), +$('wl').value, true);
+$('wl').oninput = () => { disarm(); preview(); };
 $('openList').onclick = async e => {
   if (!e.target.dataset.id) return;
   const r = await post('real-cancel', {order_id: e.target.dataset.id});
@@ -215,7 +237,7 @@ $('openList').onclick = async e => {
 };
 ['rl', 'rsl', 'rtg', 'trail'].forEach(id => $(id).oninput = () => { if (id === 'rl') typed = true; disarm(); preview(); });
 $('ask').onclick = () => { typed = false; disarm(); preview(); };
-['strikes', 'CE', 'PE'].forEach(id => $(id).addEventListener('click', () => { typed = false; $('rl').value = ''; disarm(); }));
+['strikes', 'CE', 'PE'].forEach(id => $(id).addEventListener('click', () => { typed = false; $('rl').value = ''; $('wl').value = ''; disarm(); }));
 async function checkIP() {
   $('ipInfo').textContent = 'Checking…';
   try {

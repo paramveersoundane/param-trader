@@ -38,3 +38,42 @@ def after_charges(trades: pd.DataFrame, lots: int = 1, lot_size: int = LOT_SIZE)
     ] if len(out) else pd.Series(dtype="float64")
     out["net_after_charges"] = out["net_points"] - out["charges_points"]
     return out
+
+
+def day_pnl(fills: list, names=lambda security_id: security_id) -> tuple[list, float]:
+    """(closed round trips, estimated charges) from Dhan's trade book for NSE options.
+
+    Buys and sells of a contract are paired first-in, first-out. Brokerage is charged
+    once per order id, even when it filled in several parts.
+    """
+    billed, open_buys, closed, total = set(), {}, [], 0.0
+    for f in sorted(fills, key=lambda x: str(x.get("exchangeTime") or x.get("createTime"))):
+        if "FNO" not in str(f.get("exchangeSegment")):
+            continue
+        qty, price = int(f.get("tradedQuantity") or 0), float(f.get("tradedPrice") or 0)
+        if qty <= 0:
+            continue
+        buy = f.get("transactionType") == "BUY"
+        brokerage = 0.0 if f.get("orderId") in billed else BROKERAGE_PER_ORDER
+        billed.add(f.get("orderId"))
+        levy = price * qty * (EXCHANGE + SEBI)
+        cost = ((brokerage + levy) * (1 + GST) + price * qty * (STAMP_BUY if buy else STT_SELL))
+        total += cost
+        sid = str(f.get("securityId"))
+        if buy:
+            open_buys.setdefault(sid, []).append([qty, price, cost / qty])
+            continue
+        left, queue = qty, open_buys.get(sid, [])
+        while left and queue:
+            lot = queue[0]
+            used = min(left, lot[0])
+            gross = (price - lot[1]) * used
+            charges = (lot[2] + cost / qty) * used
+            closed.append({"time": str(f.get("exchangeTime") or f.get("createTime")),
+                           "name": names(sid), "qty": used, "buy": lot[1], "sell": price,
+                           "gross": round(gross, 2), "charges": round(charges, 2),
+                           "net": round(gross - charges, 2)})
+            left, lot[0] = left - used, lot[0] - used
+            if not lot[0]:
+                queue.pop(0)
+    return closed, round(total, 2)

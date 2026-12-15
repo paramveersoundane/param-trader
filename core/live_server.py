@@ -42,6 +42,8 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 return self.send_error(404)
             self.reply(json.dumps(data, default=float).encode(), "application/json")
+        except ConnectionError:
+            pass  # the browser closed the request (refresh or tab closed)
         except Exception as exc:  # noqa: BLE001 - file may be mid-write; page retries
             print(f"Chart server error: {exc!r}")
             self.send_error(500, type(exc).__name__)
@@ -70,7 +72,15 @@ class Handler(BaseHTTPRequestHandler):
                     data = {"blocked": str(exc)}
             self.reply(json.dumps(data).encode(), "application/json")
         except Exception as exc:  # noqa: BLE001 - report to the page
-            self.send_error(400, type(exc).__name__)
+            print(f"Chart server POST {self.path} failed: {exc!r}")
+            if self.path != "/real":
+                return self.send_error(400, type(exc).__name__)
+            # An order is logged before it is sent, so no log row means nothing left this PC.
+            logged = any(r["id"] == str(body.get("id")) for r in live_orders.log())
+            text = (f"{type(exc).__name__}: {str(exc)[:160]}")
+            data = ({"error": f"CHECK THE DHAN APP. {text}"} if logged
+                    else {"blocked": text})
+            self.reply(json.dumps(data).encode(), "application/json")
 
     def reply(self, body: bytes, kind: str):
         self.send_response(200)
@@ -79,6 +89,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def handle(self):
+        try:
+            super().handle()
+        except ConnectionError:
+            pass
 
     def log_message(self, *args):
         pass

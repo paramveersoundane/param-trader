@@ -13,6 +13,10 @@ BODY = dict(id=1, name="CE_25900", expiry="2026-12-15", limit=100, sl=10, target
 class Fake:
     def __init__(self):
         self.sent, self.positions, self.orders, self.fail = [], [], [], False
+        self.fills = []
+
+    def get_trade_book(self):
+        return {"status": "success", "data": self.fills}
 
     def get_super_order_list(self):
         return {"status": "success", "data": self.orders}
@@ -66,7 +70,8 @@ def test_blocks(fake, monkeypatch, change):
     assert not fake.sent
 
 
-def test_lost_reply_counts_and_is_not_retried(fake):
+def test_lost_reply_counts_and_is_not_retried(fake, monkeypatch):
+    monkeypatch.setattr(lo, "MAX_ORDERS_PER_DAY", 2)
     fake.fail = True
     assert lo.place(BODY, fake, NOW)["status"] == "UNKNOWN"
     lo.place({**BODY, "id": 2}, fake, NOW)
@@ -136,3 +141,35 @@ def test_ip_check_uses_real_settings_and_sdk(monkeypatch):
     monkeypatch.setattr(lo.settings, "DHAN_ACCESS_TOKEN", "t")
     assert lo.ip_status()["ordersAllowed"] is True
     assert seen["url"].endswith("/ip/getIP") and seen["access-token"] == "t"
+
+
+def test_waiting_limit_may_be_far_below_but_not_above(fake):
+    for bad in (101, 40):
+        with pytest.raises(lo.Blocked):
+            lo.place({**BODY, "limit": bad, "waiting": True}, fake, NOW)
+    lo.place({**BODY, "limit": 80, "waiting": True}, fake, NOW)
+    assert (fake.sent[0]["price"], fake.sent[0]["stopLossPrice"]) == (80, 70)
+
+
+def _fill(order, side, price, qty=65):
+    return dict(orderId=order, securityId="7", exchangeSegment="NSE_FNO", transactionType=side,
+                tradedQuantity=qty, tradedPrice=price, exchangeTime=f"2026-12-14 10:0{order}:00")
+
+
+def test_net_pnl_is_after_charges(fake):
+    closed, charges = lo.day_pnl([_fill("1", "BUY", 100), _fill("2", "SELL", 115, 30),
+                                  _fill("2", "SELL", 115, 35)])
+    assert sum(r["qty"] for r in closed) == 65
+    assert sum(r["gross"] for r in closed) == 975
+    assert charges == pytest.approx(lo.round_trip_charges(100, 115, 65), abs=0.02)
+    assert sum(r["net"] for r in closed) == pytest.approx(975 - charges, abs=0.02)
+
+
+def test_charges_count_towards_daily_loss(fake):
+    fake.positions = [{"netQty": 0, "realizedProfit": -740}]
+    lo.place({**BODY, "id": 5}, fake, NOW)  # 740 + about 700 fits under 1500
+    fake.sent.clear()
+    fake.fills = [_fill(str(n), "BUY" if n % 2 else "SELL", 100) for n in range(1, 5)]
+    with pytest.raises(lo.Blocked):
+        lo.place({**BODY, "id": 6}, fake, NOW)
+    assert not fake.sent

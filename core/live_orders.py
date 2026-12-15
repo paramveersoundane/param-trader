@@ -8,13 +8,13 @@ import os
 import threading
 from datetime import date, datetime
 
+from analysis.costs import day_pnl, round_trip_charges
 from config import settings  # noqa: F401 - loads .env
 from core import live_recorder as rec
 from core import live_view
 from core.client import get_client, is_ok
 
-MAX_LOTS, MAX_ORDERS_PER_DAY, MAX_DAILY_LOSS = 1, 2, 1500.0
-CHARGES_RESERVE = 60.0
+MAX_LOTS, MAX_ORDERS_PER_DAY, MAX_DAILY_LOSS = 1, 10, 1500.0
 WAITING = {"TRANSIT", "PENDING", "PART_TRADED"}
 FIELDS = ["id", "time", "name", "expiry", "quantity", "limit", "sl", "target", "trail",
           "order_id", "status", "message"]
@@ -82,7 +82,10 @@ def _data(response, what: str) -> list:
 def account(client) -> dict:
     orders = _data(client.get_super_order_list(), "super orders")
     positions = _data(client.get_positions(), "positions")
+    fills = _data(client.get_trade_book(), "the trade book")
+    closed, charges = day_pnl(fills, lambda sid: _name_of(sid) or f"NIFTY option {sid}")
     return {
+        "closed": closed, "charges": charges,
         "orders": orders,
         "open": any(int(p.get("netQty", 0)) != 0 and "FNO" in str(p.get("exchangeSegment"))
                     for p in positions),
@@ -108,7 +111,12 @@ def place(body: dict, client=None, now=None) -> dict:
         if not quote or not quote.get("live"):
             raise Blocked("No live price. Is the recorder running?")
         price = float(quote["levels"][0]["ask_price"])
-        if abs(limit - price) > max(3.0, price * 0.03):
+        if body.get("waiting"):
+            # A resting buy may sit well below the market; half the ask catches typing slips.
+            if not price * 0.5 <= limit < price:
+                raise Blocked(f"A waiting limit must be below the ask ({price}) "
+                              f"and at least {price * 0.5:.2f}.")
+        elif abs(limit - price) > max(3.0, price * 0.03):
             raise Blocked(f"Price moved: ask is now {price}. Review and try again.")
         rows = log()
         if any(r["id"] == str(body["id"]) for r in rows):
@@ -122,8 +130,8 @@ def place(body: dict, client=None, now=None) -> dict:
         state = account(client)
         if state["open"] or state["waiting"]:
             raise Blocked("An F&O position or pending super order already exists.")
-        risk = sl * quantity + CHARGES_RESERVE
-        if max(0.0, -state["realised"]) + risk > MAX_DAILY_LOSS:
+        risk = sl * quantity + round_trip_charges(limit, max(limit - sl, 0.05), quantity)
+        if max(0.0, -(state["realised"] - state["charges"])) + risk > MAX_DAILY_LOSS:
             raise Blocked(f"Would exceed the daily loss limit of Rs {MAX_DAILY_LOSS:.0f}.")
 
         row = dict(id=str(int(body["id"])), time=f"{now:%Y-%m-%d %H:%M:%S}", name=name,
@@ -175,6 +183,8 @@ def status(client=None) -> dict:
     except Exception as exc:  # noqa: BLE001 - show on the page
         return {"enabled": True, "trades": [], "error": str(exc)[:200]}
     return {"enabled": True, "error": "", "realised": state["realised"], "open": state["open"],
+            "charges": state["charges"], "net": round(state["realised"] - state["charges"], 2),
+            "closed": state["closed"],
             "trades": trades(state, f"{datetime.now(rec.IST):%Y-%m-%d}")}
 
 

@@ -86,40 +86,30 @@ def supertrend(
     midpoint = (df["high"] + df["low"]) / 2
     basic_upper = midpoint + multiplier * average_range
     basic_lower = midpoint - multiplier * average_range
-    upper = pd.Series(float("nan"), index=df.index, dtype="float64")
-    lower = pd.Series(float("nan"), index=df.index, dtype="float64")
-    trend = pd.Series(float("nan"), index=df.index, dtype="float64")
-    direction = pd.Series(float("nan"), index=df.index, dtype="float64")
+    # Plain arrays: element-by-element pandas access made the live chart slow.
+    size = len(df)
+    upper, lower, trend, direction = ([float("nan")] * size for _ in range(4))
     valid = average_range.first_valid_index()
-    if valid is None:
-        return pd.DataFrame({"supertrend": trend, "direction": direction})
-
-    start = df.index.get_loc(valid)
-    upper.iloc[start] = basic_upper.iloc[start]
-    lower.iloc[start] = basic_lower.iloc[start]
-    direction.iloc[start] = 1
-    trend.iloc[start] = lower.iloc[start]
-    for i in range(start + 1, len(df)):
-        upper.iloc[i] = (
-            basic_upper.iloc[i]
-            if basic_upper.iloc[i] < upper.iloc[i - 1]
-            or df["close"].iloc[i - 1] > upper.iloc[i - 1]
-            else upper.iloc[i - 1]
-        )
-        lower.iloc[i] = (
-            basic_lower.iloc[i]
-            if basic_lower.iloc[i] > lower.iloc[i - 1]
-            or df["close"].iloc[i - 1] < lower.iloc[i - 1]
-            else lower.iloc[i - 1]
-        )
-        if df["close"].iloc[i] > upper.iloc[i - 1]:
-            direction.iloc[i] = 1
-        elif df["close"].iloc[i] < lower.iloc[i - 1]:
-            direction.iloc[i] = -1
-        else:
-            direction.iloc[i] = direction.iloc[i - 1]
-        trend.iloc[i] = lower.iloc[i] if direction.iloc[i] == 1 else upper.iloc[i]
-    return pd.DataFrame({"supertrend": trend, "direction": direction})
+    if valid is not None:
+        close = df["close"].to_numpy(dtype=float)
+        top, bottom = basic_upper.to_numpy(dtype=float), basic_lower.to_numpy(dtype=float)
+        start = df.index.get_loc(valid)
+        upper[start], lower[start] = top[start], bottom[start]
+        direction[start], trend[start] = 1, bottom[start]
+        for i in range(start + 1, size):
+            upper[i] = (top[i] if top[i] < upper[i - 1] or close[i - 1] > upper[i - 1]
+                        else upper[i - 1])
+            lower[i] = (bottom[i] if bottom[i] > lower[i - 1] or close[i - 1] < lower[i - 1]
+                        else lower[i - 1])
+            if close[i] > upper[i - 1]:
+                direction[i] = 1
+            elif close[i] < lower[i - 1]:
+                direction[i] = -1
+            else:
+                direction[i] = direction[i - 1]
+            trend[i] = lower[i] if direction[i] == 1 else upper[i]
+    return pd.DataFrame({"supertrend": trend, "direction": direction}, index=df.index,
+                        dtype="float64")
 
 
 def rsi(series: pd.Series, length: int = 14) -> pd.Series:
