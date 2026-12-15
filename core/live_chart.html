@@ -25,6 +25,7 @@ table{width:100%;text-align:right;border-collapse:collapse} textarea{width:100%;
 <div class="row">SL <input type="number" id="slp" value="10" min="0.05" step="0.5"> Target <input type="number" id="tgp" value="15" min="0.05" step="0.5"></div>
 <div class="row"><button id="buy">Paper BUY</button><button id="exit">Exit</button></div><div id="pos"></div></div>
 <div class="box" id="book"></div>
+<div class="box"><b>Is my SL safe? (this option, chart timeframe)</b><div id="slbox">Waiting for candles…</div></div>
 <div class="box"><b>LLM prompt</b><div class="row"><button id="make">Generate and copy</button></div><textarea id="prompt" readonly></textarea></div>
 <div class="box" style="border-color:#e5534b"><b class="r">REAL order · 1 lot</b><div id="realState">Checking…</div>
 <div class="row"><b id="what"></b></div>
@@ -132,8 +133,32 @@ function niftyChange() {
   const d = data.spot - data.prev, sign = d >= 0 ? '+' : '';
   return `<span class="${d >= 0 ? 'g' : 'r'}">${sign}${d.toFixed(2)} (${sign}${(100 * d / data.prev).toFixed(2)}%)</span>`;
 }
+function slGuide() {
+  const c = data.option.candles, q = data.quote || {}, atr = data.option.atr;
+  if (c.length < 20 || !atr) { $('slbox').textContent = 'Not enough candles yet.'; return; }
+  const px = q.levels ? +q.levels[0].ask_price : (q.ltp ?? c[c.length - 1].close);
+  const sl = +$('rsl').value, tg = +$('rtg').value, tf = $('min').value;
+  const last = a => a.length ? a[a.length - 1].value : null, st = last(data.option.st), vw = last(data.option.vwap);
+  const swing = Math.min(...c.slice(-10).map(x => x.low));
+  const rows = [['Supertrend', st], ['Bollinger lower', last(data.option.bbl)], ['VWAP - 0.5 ATR', vw && vw - 0.5 * atr],
+                ['Swing low - 0.5 ATR', swing - 0.5 * atr], ['Price - 1 ATR', px - atr]]
+    .filter(([, v]) => v != null && v < px).map(([n, v]) => [n, v, px - v]);
+  const ratio = sl / atr, tone = ratio < 1 ? 'r' : ratio < 1.5 ? '' : 'g';
+  // How often did a buy at each recent close hit the stop before the target within 10 candles?
+  let stop = 0, hit = 0, none = 0;
+  for (let i = Math.max(0, c.length - 120); i < c.length - 10; i++) {
+    const entry = c[i].close; let r = 'none';
+    for (let j = i + 1; j <= i + 10 && r === 'none'; j++) { if (c[j].low <= entry - sl) r = 'stop'; else if (c[j].high >= entry + tg) r = 'target'; }
+    r === 'stop' ? stop++ : r === 'target' ? hit++ : none++;
+  }
+  const n = stop + hit + none || 1, pc = x => Math.round(100 * x / n);
+  $('slbox').innerHTML = `ATR(14) on ${tf} min: <b>${atr}</b> pts<br><span class="${tone}">Your SL ${sl} = ${ratio.toFixed(1)} × ATR: ${ratio < 1 ? 'smaller than a normal candle, likely hit by noise' : ratio < 1.5 ? 'borderline' : 'wider than normal noise'}</span>` +
+    `<table><tr><th>Method</th><th>Level</th><th>Away</th></tr>` + rows.map(([name, v, d]) => `<tr><td>${name}</td><td>${v.toFixed(2)}</td><td><a href="#" data-sl="${d.toFixed(1)}">${d.toFixed(1)}</a> ${sl >= d ? '✓' : ''}</td></tr>`).join('') + `</table>` +
+    `✓ = your SL reaches that level. Click a distance to use it.<br>Buying at each of the last ${n} closes, next 10 candles: stop first <b class="r">${pc(stop)}%</b>, target first <b class="g">${pc(hit)}%</b>, neither ${pc(none)}% (a candle touching both counts as stop).`;
+}
+$('slbox').onclick = e => { const v = e.target.dataset?.sl; if (!v) return; e.preventDefault(); $('rsl').value = v; disarm(); preview(); };
 function render() {
-  signalText();
+  signalText(); slGuide();
   const v = data.vix, q = data.quote || {};
   $('head').innerHTML = `NIFTY ${data.spot?.toFixed(2)} ${niftyChange()} &nbsp; India VIX ${v ? `${v.last.toFixed(2)} <span class="${v.change >= 0 ? 'r' : 'g'}">(${v.change.toFixed(2)})</span>` : 'n/a'} &nbsp; Expiry ${meta.expiry}`;
   $('strikes').innerHTML = data.chain.map(c => `<button data-k="${c.strike}" class="${c.strike === strike ? 'on' : ''}">${c.strike}${c.strike === data.atm ? ' ATM' : ''}<br><span class="g">CE ${c.CE?.toFixed(2) ?? '–'}</span> <span class="r">PE ${c.PE?.toFixed(2) ?? '–'}</span></button>`).join('');

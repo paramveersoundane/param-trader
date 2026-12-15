@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta
 import pandas as pd
 
 from analysis.backtest import aggregate_intraday
-from analysis.indicators import (bollinger_bands, ema, previous_day_pivots, rsi,
+from analysis.indicators import (atr, bollinger_bands, ema, previous_day_pivots, rsi,
                                  supertrend, vwap)
 from core import live_recorder as rec
 from strategies.contracts import StrategyContext
@@ -136,10 +136,12 @@ def _indicators(bars: pd.DataFrame) -> pd.DataFrame:
 def _chart(bars: pd.DataFrame, minutes: int) -> dict:
     keys = ("ema9", "ema20", "vwap", "bbu", "bbl", "st", "rsi")
     if bars.empty:
-        return {"candles": [], "levels": {}, **{k: [] for k in keys}}
+        return {"candles": [], "levels": {}, "atr": None, **{k: [] for k in keys}}
     full = _indicators(aggregate_intraday(bars[["open", "high", "low", "close", "volume"]], minutes))
     shown = full[full.index >= full.index[-1].normalize() - timedelta(days=1)]
-    out = {"candles": [{"time": _candle_time(t), "open": r.open, "high": r.high, "low": r.low,
+    level = atr(full[["high", "low", "close"]], 14).iloc[-1]
+    out = {"atr": round(float(level), 2) if pd.notna(level) else None,
+           "candles": [{"time": _candle_time(t), "open": r.open, "high": r.high, "low": r.low,
                         "close": r.close} for t, r in shown.iterrows()]}
     for k in keys:
         out[k] = _points(shown[k])

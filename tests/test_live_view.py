@@ -48,3 +48,9 @@ def test_read_is_retried_while_file_is_locked():
         return "ok"
 
     assert rec.read_shared(locked_twice) == "ok"
+
+
+def test_payload_has_atr(tmp_path, monkeypatch):
+    test_depth_and_payload(tmp_path, monkeypatch)
+    out = live_view.payload("CE", 25000, "2026-12-15", 1, "", now=datetime(2026, 12, 14, 9, 25, tzinfo=rec.IST))
+    assert "atr" in out["option"]  # None until 14 candles exist
