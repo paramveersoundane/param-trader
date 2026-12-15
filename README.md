@@ -170,18 +170,50 @@ The straddle strategy has only run on synthetic data.
 6. In **Market Portal**, refresh the instrument list and fetch India VIX.
 7. Run the tests when you change code: `python -m pytest -q`
 
+**You need two terminals on a trading day:** one runs the portal (Streamlit) and one runs the
+recorder (`record_live.py`). Both stay open until the market closes. Activate `.venv` in each.
+
 **Every trading day**
 
 | Time (IST) | Step |
 |---|---|
 | 8:45 | Generate a fresh Dhan access token and update `.env` |
-| 9:00 | Start Streamlit; refresh the instrument list |
-| 9:10 | In a second terminal: `python scripts/record_live.py` |
-| 9:16 | Confirm the terminal prints `Recording ATM ...` |
+| 9:00 | Terminal 1: `streamlit run app/streamlit_app.py`; refresh the instrument list |
+| 9:10 | Terminal 2: `python scripts/record_live.py` |
+| 9:16 | Confirm terminal 2 prints `Recording ATM ...` |
 | 9:20 | Open Live Chart, click **Load / repair from Dhan**, pick a strategy |
-| After close | Keep `data/` safe. Review the paper and live trade tables |
+| After close | Review the trade tables. Back up `data/` |
 
-Keep the computer awake. Use only one chart tab. If the status says NOT LIVE, check the recorder terminal.
+Keep the computer awake. Use only one chart tab. If the status says NOT LIVE, check terminal 2.
+
+## 8a. Scripts
+
+Run these from the project root, with the environment activated. Scripts marked "network"
+call Dhan and need a fresh token. None of them places an order.
+
+| Script | Command | When | Network |
+|---|---|---|---|
+| Streamlit portal | `streamlit run app/streamlit_app.py` | Every day, terminal 1 | yes |
+| **Live recorder** | `python scripts/record_live.py` | Every trading day from about 9:10 to 15:31, terminal 2 | yes |
+| Check connection | `python scripts/test_connection.py` | First setup, or after a new token | yes |
+| Download history | `python scripts/fetch_history.py --interval 5 --days 30` | To fill or extend the cache | yes |
+| India VIX history | `python scripts/fetch_vix.py` | Before the VIX strategy or the session report | yes |
+| Session report | `python scripts/analyze_sessions.py` | After several recorded days | no |
+| | `python scripts/analyze_sessions.py --fetch-vix --lots 1` | Fetch missing VIX first | yes |
+| Compare strategies | `python scripts/evaluate_strategies.py --lots 1` | After changing a strategy | no |
+| Diagnose a backtest | `python scripts/diagnose_backtest.py` | Compare strategies with random entries | no |
+| Support study | `python scripts/study_support_bounce.py` | Does NIFTY reach the next level? | no |
+| Handoff zip | `python scripts/create_claude_code_handoff_zip.py` | To share source code with Claude Code | no |
+| Tests | `python -m pytest -q` | After any code change | no |
+
+Details:
+
+- **`record_live.py`** stops by itself at 15:31 and saves to `data/live/<date>/`. Start it on a trading
+  day only. After the close it exits immediately. It needs the instrument list from the Market Portal,
+  and fetches India VIX if it can.
+- **`fetch_history.py`** accepts `--symbol`, `--interval` (1, 5, 15, 25, 60 or D) and `--days`.
+- **`analyze_sessions.py`** saves `data/reports/session_report_<date>_<time>.md` and prints the path.
+- **Handoff zip** includes source code only, never `data/` or `.env`.
 
 ## 9. What is saved (`data/`)
 
@@ -196,6 +228,7 @@ Keep the computer awake. Use only one chart tab. If the status says NOT LIVE, ch
 | `live/backfill/*.csv` | candles loaded by the Load / repair button |
 | `paper_trades.csv` | every paper trade, with exit, points, charges, net Rs |
 | `live_orders.csv` | every real order the portal tried, written **before** it is sent |
+| `reports/session_report_*.md` | Phase 1 reports from `analyze_sessions.py` |
 | `strategies/backtest-results/` | saved backtest snapshots |
 
 Real orders can also be placed outside the portal; those appear in the live trades table
@@ -203,7 +236,7 @@ from Dhan, not in `live_orders.csv`.
 
 ## 10. Security checklist
 
-- **Never commit `.env` or `data/`.** There is no `.gitignore` in the project yet; add:
+- **Never commit `.env` or `data/`.** Make sure `.gitignore` includes:
   ```
   .env
   data/
