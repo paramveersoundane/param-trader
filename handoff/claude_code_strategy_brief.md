@@ -59,6 +59,23 @@ show signals and, only after owner approval, place orders with a trailing stop-l
   `core/market_data.py`; it cannot know holidays). A failed fetch with the expired token
   looked like "old data", so check the token first.
 
+### 2026-12-16 (later): Record button in the live chart
+
+- New `core/recorder_control.py`: starts `scripts/record_live.py` as a separate process (so it keeps
+  recording if Streamlit reruns), stops it through a `data/live/recorder.stop` file, and reports status
+  from a heartbeat file `data/live/recorder_status.json` (fresh within 15 s = running). Output goes to
+  `data/live/recorder.log`.
+- `scripts/record_live.py`: writes the heartbeat, checks for the stop request every second, saves candles
+  before exiting, and ends with `os._exit(0)` so the Dhan feed thread cannot keep it alive.
+  If the optional recorder fix is applied locally, port these hooks (`Heartbeat`, `stop_requested`,
+  `finish`) into that version.
+- `core/live_server.py`: `GET /recorder` (status) and `POST /recorder` `{"action": "start"|"stop"}`
+  (needs the page token, like the order endpoints).
+- `core/live_chart.html`: Recorder box at the top of the side panel. Start refuses without credentials,
+  without the instrument list, or after 15:31.
+- 125 tests pass (12 new). Page logic run in jsdom with a fake server. Not tested: a real Dhan feed,
+  Windows process start, a real browser.
+
 ### 2026-12-14
 
 - `vwap_squeeze`, `vwap_squeeze_tuned`, `vwap_trailing` used NIFTY VWAP. Index volume is
@@ -95,7 +112,7 @@ show signals and, only after owner approval, place orders with a trailing stop-l
 - Evaluation and report scripts ran on random synthetic data only; that proves they run,
   nothing about profit.
 - Recorder loop ran against a fake feed (start and one reconnect).
-- Not tested: real Dhan connection, real data, Windows, the real chart library in a browser
+- Not tested: Record button against a real feed, real Dhan connection, real data, Windows, the real chart library in a browser
   (layout, colours, scroll and zoom feel), the Market Portal warning on screen.
 
 ## 7. Limitations

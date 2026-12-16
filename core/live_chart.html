@@ -26,6 +26,8 @@ button.loading:disabled{opacity:.9}
 button.loading:not(.strike)::after{content:"";display:inline-block;width:11px;height:11px;margin-left:8px;vertical-align:-1px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite}
 input[type=number]{width:70px;padding:5px 8px;text-align:right}
 input[type=number]:focus{border-color:var(--blue)}
+input[type=number]{-moz-appearance:textfield;appearance:textfield}
+input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;appearance:none;margin:0;display:none}
 input[type=checkbox]{accent-color:var(--blue);width:14px;height:14px;margin:0}
 textarea{width:100%;height:130px;background:var(--panel2);border:1px solid var(--line2);border-radius:8px;padding:8px;resize:vertical;font-size:12px}
 
@@ -40,6 +42,11 @@ textarea{width:100%;height:130px;background:var(--panel2);border:1px solid var(-
 .b-warn{background:var(--amber-bg);border-color:rgba(245,158,11,.5);color:#fbbf24}
 .b-warn:hover:not(:disabled){background:rgba(245,158,11,.22);border-color:var(--amber)}
 .b-wide{width:100%}
+.b-rec{background:var(--down-bg);border-color:rgba(239,68,68,.5);color:#ff8b8b}
+.b-rec::before{content:"";display:inline-block;width:9px;height:9px;margin-right:8px;border-radius:50%;background:var(--down)}
+.b-rec:hover:not(:disabled){background:rgba(239,68,68,.22);border-color:var(--down)}
+.b-rec.on::before{border-radius:2px}
+#recInfo{margin-top:6px;word-break:break-word}
 button.armed{animation:pulse .9s ease-in-out infinite;box-shadow:0 0 0 2px rgba(255,255,255,.35)}
 
 .seg{display:inline-flex;border:1px solid var(--line2);border-radius:9px;overflow:hidden}
@@ -61,6 +68,8 @@ body.busy .chip{opacity:.5;pointer-events:none}
 .pill.live::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--up);animation:pulse 1.4s ease-in-out infinite}
 .pill.idle{background:var(--amber-bg);color:var(--amber);border-color:rgba(245,158,11,.35)}
 .pill.stale{background:var(--down-bg);color:var(--down);border-color:rgba(239,68,68,.35)}
+.pill.rec{background:var(--down-bg);color:var(--down);border-color:rgba(239,68,68,.35)}
+.pill.rec::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--down);animation:pulse 1.2s ease-in-out infinite}
 .pill.busy{background:var(--blue-bg);color:#8ab8ff;border-color:rgba(59,130,246,.45)}
 .pill.sync{background:rgba(167,139,250,.12);color:var(--violet);border-color:rgba(167,139,250,.35);margin-left:auto}
 
@@ -191,6 +200,9 @@ details.side-d[open]>summary h3{color:var(--text)}
       <div class="row"><button id="ipCheck">Check IP</button></div><div id="ipInfo"></div></div>
     <details class="box side-d" id="dSL"><summary><h3>Is my SL safe? (this option, chart timeframe)</h3></summary><div id="slbox">Waiting for candles…</div></details>
     <details class="box side-d" id="dLLM"><summary><h3>LLM prompt</h3></summary><div class="row"><button id="make" class="b-primary">Generate and copy</button></div><textarea id="prompt" readonly></textarea></details>
+    <div class="box"><h3>Recorder (saves live candles and depth to data/live)</h3>
+      <div class="row tight"><button id="rec" class="b-rec b-wide" disabled>Checking…</button></div>
+      <div id="recInfo" class="muted"></div></div>
   </div>
 </div>
 <div class="row"><label class="chip" style="color:var(--text)"><input type="checkbox" id="today" checked><i style="--c:var(--blue)"></i>Today's trades only</label></div>
@@ -214,7 +226,7 @@ let side = 'CE', strike = null, meta, data, shown = '', ticks = 0, pos = null, t
 
 // ---------- busy lock: while something is processing, controls are disabled ----------
 let working = null, switchTimer = null;
-const BUSY_TEXT = {switch:'Loading chart…', paper:'Saving paper trade…', order:'Sending order. Do not click again…', cancel:'Cancelling order…', ip:'Contacting Dhan…'};
+const BUSY_TEXT = {recorder:'Contacting recorder…', switch:'Loading chart…', paper:'Saving paper trade…', order:'Sending order. Do not click again…', cancel:'Cancelling order…', ip:'Contacting Dhan…'};
 function lockDynamic() { if (working) document.querySelectorAll('#strikes button,#openList button,#ipInfo button').forEach(b => b.disabled = true); }
 function setBusy(name, btn) {
   working = name;
@@ -224,7 +236,7 @@ function setBusy(name, btn) {
   document.querySelectorAll('button,select').forEach(el => el.disabled = !!name);
   if (name && btn) btn.classList.add('loading');
   $('busyPill').hidden = !name; $('busyPill').textContent = BUSY_TEXT[name] || '';
-  if (!name) preview();                         // the order buttons go back to their own rules
+  if (!name) { preview(); drawRecorder(); }       // the order and record buttons go back to their own rules
 }
 async function run(name, fn, btn) {
   if (working) return;
@@ -330,7 +342,7 @@ async function loadMeta() {
 async function poll() {
   if (!trades || ticks % 5 === 0) await loadTrades();
   if (!meta || !meta.expiry || ++ticks % 30 === 0) await loadMeta();
-  if (!meta.expiry) { $('head').innerHTML = '<span class="muted">No data yet. Click "Load / repair from Dhan" or run scripts/record_live.py.</span>'; return; }
+  if (!meta.expiry) { $('head').innerHTML = '<span class="muted">No data yet. Click Start recording in the side panel, or "Load / repair from Dhan".</span>'; return; }
   const q = params().toString(), res = await fetch('data?' + q);
   if (!res.ok) throw new Error(res.statusText);
   const d = await res.json();
@@ -470,6 +482,35 @@ async function loadReal() {
   lockDynamic();
   drawLive();
 }
+// ---------- recorder: start and stop scripts/record_live.py from the page ----------
+let rec = {running: false, detail: ''}, recNote = {text: '', until: 0};
+const ago = t => { const m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60)); return m < 1 ? 'under a minute' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
+function drawRecorder() {
+  const b = $('rec');
+  b.classList.toggle('on', !!rec.running);
+  b.textContent = rec.stopping ? 'Stopping…' : rec.running ? 'Stop recording' : 'Start recording';
+  if (!working) b.disabled = !!rec.stopping || rec.error === true;
+  $('recInfo').innerHTML = Date.now() < recNote.until ? `<span class="r">${esc(recNote.text)}</span>` : rec.running
+    ? `<span class="pill rec">RECORDING</span> for ${ago(rec.started)} · ${fmt(rec.ticks)} ticks<br>${esc(rec.detail)}`
+    : esc(rec.detail || '');
+}
+async function loadRecorder() {
+  try { rec = await (await fetch('recorder')).json(); }
+  catch (e) { rec = {running: false, error: true, detail: 'Chart server not reachable. Restart Streamlit and reload.'}; }
+  drawRecorder();
+}
+$('rec').onclick = () => run('recorder', async () => {
+  let note = '';
+  try {
+    const r = await post('recorder', {action: rec.running ? 'stop' : 'start'});
+    if (r.blocked) note = r.blocked;
+  } catch (err) {
+    note = err.message === '403' ? 'This page is out of date. Press Ctrl+F5, then try again.' : `No reply (${err.message}).`;
+  }
+  await loadRecorder();
+  if (note) { recNote = {text: note, until: Date.now() + 10000}; drawRecorder(); }
+}, $('rec'));
+loadRecorder(); setInterval(loadRecorder, 3000);
 function closedTable() {
   const rows = real.closed || [], cols = ['time','name','qty','buy','sell','gross','charges','net'];
   if (!rows.length) return '';

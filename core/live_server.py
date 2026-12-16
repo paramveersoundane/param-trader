@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from config import settings
-from core import live_orders, live_view, paper_trades
+from core import live_orders, live_view, paper_trades, recorder_control
 
 PORT = 8765
 TOKEN = secrets.token_hex(16)  # only our own page can read it
@@ -40,6 +40,8 @@ class Handler(BaseHTTPRequestHandler):
                     data = {"error": str(exc)[:200]}
             elif url.path == "/real":
                 data = live_orders.status()
+            elif url.path == "/recorder":
+                data = recorder_control.status()
             elif url.path == "/trades":
                 data = paper_trades.load()
             elif url.path == "/meta":
@@ -62,7 +64,7 @@ class Handler(BaseHTTPRequestHandler):
         # JSON content type forces a CORS preflight, so other web pages cannot post here.
         if (self.headers.get("Host") not in (f"127.0.0.1:{PORT}", f"localhost:{PORT}")
                 or self.headers.get("Content-Type") != "application/json"
-                or self.path not in ("/trades", "/real", "/real-cancel", "/ip")):
+                or self.path not in ("/trades", "/real", "/real-cancel", "/ip", "/recorder")):
             return self.send_error(403)
         try:
             body = self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 4096))
@@ -73,12 +75,18 @@ class Handler(BaseHTTPRequestHandler):
                 data = paper_trades.save(body)
             else:
                 try:
-                    if self.path == "/ip":
+                    if self.path == "/recorder":
+                        action = body.get("action")
+                        if action not in ("start", "stop"):
+                            return self.send_error(400)
+                        data = (recorder_control.start() if action == "start"
+                                else recorder_control.stop())
+                    elif self.path == "/ip":
                         data = {"message": live_orders.register_ip(str(body["ip"]))}
                     else:
                         data = (live_orders.place(body) if self.path == "/real"
                             else live_orders.cancel(str(body["order_id"])) or {})
-                except live_orders.Blocked as exc:
+                except (live_orders.Blocked, recorder_control.Blocked) as exc:
                     data = {"blocked": str(exc)}
             self.reply(json.dumps(data).encode(), "application/json")
         except Exception as exc:  # noqa: BLE001 - report to the page
