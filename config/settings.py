@@ -5,10 +5,18 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent.parent
-load_dotenv(ROOT / ".env")
+# override=True: the .env file wins over an old DHAN_* value left in the Windows/terminal
+# environment, which would otherwise silently keep an expired token alive.
+load_dotenv(ROOT / ".env", override=True)
 
-DHAN_CLIENT_ID = os.getenv("DHAN_CLIENT_ID", "").strip()
-DHAN_ACCESS_TOKEN = os.getenv("DHAN_ACCESS_TOKEN", "").strip()
+DHAN_CLIENT_ID = os.getenv("DHAN_CLIENT_ID", "").strip().strip("'\"")
+DHAN_ACCESS_TOKEN = os.getenv("DHAN_ACCESS_TOKEN", "").strip().strip("'\"")
+if DHAN_ACCESS_TOKEN.lower().startswith("bearer "):
+    DHAN_ACCESS_TOKEN = DHAN_ACCESS_TOKEN[7:].strip()
+
+# Live chart: "sync" links the x-axis of the option, RSI and NIFTY panes (zoom and
+# scroll together). Anything else, or unset, leaves each pane independent.
+LIVECHART_CHARTS = os.getenv("LIVECHART_CHARTS", "").strip().strip("'\"").lower()
 
 DATA_DIR = ROOT / "data"
 DATA_DIR.mkdir(exist_ok=True)

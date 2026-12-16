@@ -6,11 +6,22 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from config import settings
 from core import live_orders, live_view, paper_trades
 
 PORT = 8765
 TOKEN = secrets.token_hex(16)  # only our own page can read it
 PAGE = Path(__file__).with_name("live_chart.html")
+
+
+def charts_mode() -> str:
+    """'sync' when LIVECHART_CHARTS=sync in .env, otherwise 'independent'."""
+    return "sync" if settings.LIVECHART_CHARTS == "sync" else "independent"
+
+
+def page_bytes() -> bytes:
+    html = PAGE.read_bytes()
+    return html.replace(b"__TOKEN__", TOKEN.encode()).replace(b"__CHARTS__", charts_mode().encode())
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -21,8 +32,7 @@ class Handler(BaseHTTPRequestHandler):
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
         try:
             if url.path == "/":
-                return self.reply(PAGE.read_bytes().replace(b"__TOKEN__", TOKEN.encode()),
-                                  "text/html; charset=utf-8")
+                return self.reply(page_bytes(), "text/html; charset=utf-8")
             if url.path == "/ip":
                 try:
                     data = live_orders.ip_status()

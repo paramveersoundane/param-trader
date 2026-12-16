@@ -1,71 +1,304 @@
 <!doctype html><meta charset="utf-8"><title>Live chart</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
 <style>
-body{margin:0;padding:6px;font:13px system-ui,sans-serif;background:#161513;color:#e8e6e1}
-select,button,input{background:#262522;color:inherit;border:1px solid #444;border-radius:5px;padding:4px 8px}
-button{cursor:pointer} .on{border-color:#4c9aff;background:#1d3557} input[type=number]{width:64px}
-.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:6px}
-#wrap{display:flex;gap:10px;flex-wrap:wrap} #charts{flex:1;min-width:480px} #side2{width:270px}
-.box{border:1px solid #3a3935;border-radius:6px;padding:8px;margin-bottom:8px}
-table{width:100%;text-align:right;border-collapse:collapse} textarea{width:100%;height:140px;background:#262522;color:inherit}
-.g{color:#2fb67c}.r{color:#e5534b}
+:root{
+  --bg:#000; --panel:#07090c; --panel2:#0d1015; --line:#1b2028; --line2:#2a313c;
+  --text:#e7eaee; --muted:#8a93a1; --dim:#5b6472;
+  --up:#22c55e; --down:#ef4444; --blue:#3b82f6; --amber:#f59e0b; --violet:#a78bfa;
+  --up-bg:rgba(34,197,94,.12); --down-bg:rgba(239,68,68,.12); --blue-bg:rgba(59,130,246,.14); --amber-bg:rgba(245,158,11,.12);
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;padding:10px 12px 24px;font:13px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--text);font-variant-numeric:tabular-nums}
+.g{color:var(--up)} .r{color:var(--down)} .muted{color:var(--muted)} .amber{color:var(--amber)}
+b{font-weight:600}
+a{color:var(--blue)}
+
+/* ---------- controls ---------- */
+button,select,input,textarea{font:inherit;color:inherit}
+button,select,input[type=number]{background:var(--panel2);border:1px solid var(--line2);border-radius:8px;padding:6px 12px;outline:none;transition:border-color .12s,background .12s,box-shadow .12s,opacity .12s}
+button{cursor:pointer;font-weight:500}
+button:hover:not(:disabled),select:hover:not(:disabled){border-color:#3b4452;background:#141922}
+button:focus-visible,select:focus-visible,input:focus-visible{box-shadow:0 0 0 2px rgba(59,130,246,.45)}
+button:disabled,select:disabled{opacity:.4;cursor:not-allowed}
+button.loading:disabled{opacity:.9}
+button.loading:not(.strike)::after{content:"";display:inline-block;width:11px;height:11px;margin-left:8px;vertical-align:-1px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite}
+input[type=number]{width:70px;padding:5px 8px;text-align:right}
+input[type=number]:focus{border-color:var(--blue)}
+input[type=checkbox]{accent-color:var(--blue);width:14px;height:14px;margin:0}
+textarea{width:100%;height:130px;background:var(--panel2);border:1px solid var(--line2);border-radius:8px;padding:8px;resize:vertical;font-size:12px}
+
+.b-primary{background:var(--blue);border-color:var(--blue);color:#fff}
+.b-primary:hover:not(:disabled){background:#2f74e0;border-color:#2f74e0}
+.b-buy{background:var(--up);border-color:var(--up);color:#04130a}
+.b-buy:hover:not(:disabled){background:#1eae54;border-color:#1eae54}
+.b-exit{background:var(--down-bg);border-color:rgba(239,68,68,.5);color:#ff8b8b}
+.b-exit:hover:not(:disabled){background:rgba(239,68,68,.22);border-color:var(--down)}
+.b-danger{background:var(--down);border-color:var(--down);color:#fff;font-weight:600}
+.b-danger:hover:not(:disabled){background:#dc2f2f;border-color:#dc2f2f}
+.b-warn{background:var(--amber-bg);border-color:rgba(245,158,11,.5);color:#fbbf24}
+.b-warn:hover:not(:disabled){background:rgba(245,158,11,.22);border-color:var(--amber)}
+.b-wide{width:100%}
+button.armed{animation:pulse .9s ease-in-out infinite;box-shadow:0 0 0 2px rgba(255,255,255,.35)}
+
+.seg{display:inline-flex;border:1px solid var(--line2);border-radius:9px;overflow:hidden}
+.seg button{border:0;border-radius:0;min-width:56px;background:var(--panel2)}
+.seg button+button{border-left:1px solid var(--line2)}
+#CE.on{background:var(--up-bg);color:var(--up);box-shadow:inset 0 -2px 0 var(--up)}
+#PE.on{background:var(--down-bg);color:var(--down);box-shadow:inset 0 -2px 0 var(--down)}
+
+.chip{display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--muted);cursor:pointer;user-select:none}
+.chip:hover{border-color:var(--line2);color:var(--text)}
+.chip i{width:8px;height:8px;border-radius:50%;background:var(--c,#888)}
+.chip:has(input:checked){color:var(--text);border-color:var(--line2)}
+.chip input{display:none}
+.chip:not(:has(input:checked)) i{opacity:.25}
+body.busy .chip{opacity:.5;pointer-events:none}
+
+.pill{display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:600;letter-spacing:.04em;border:1px solid transparent}
+.pill.live{background:var(--up-bg);color:var(--up);border-color:rgba(34,197,94,.35)}
+.pill.live::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--up);animation:pulse 1.4s ease-in-out infinite}
+.pill.idle{background:var(--amber-bg);color:var(--amber);border-color:rgba(245,158,11,.35)}
+.pill.stale{background:var(--down-bg);color:var(--down);border-color:rgba(239,68,68,.35)}
+.pill.busy{background:var(--blue-bg);color:#8ab8ff;border-color:rgba(59,130,246,.45)}
+.pill.sync{background:rgba(167,139,250,.12);color:var(--violet);border-color:rgba(167,139,250,.35);margin-left:auto}
+
+/* ---------- layout ---------- */
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+.row.tight{margin-bottom:0}
+.top{display:flex;gap:10px;flex-wrap:wrap;align-items:stretch;margin-bottom:10px}
+.stats{display:flex;gap:10px;flex-wrap:wrap;align-items:stretch}
+.stat{display:flex;flex-direction:column;gap:1px;padding:8px 14px;background:var(--panel);border:1px solid var(--line);border-radius:10px;min-width:120px}
+.stat small{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.06em}
+.stat b{font-size:18px}
+.stat span{font-size:12px}
+.stat.wide{flex-direction:row;align-items:center;gap:8px}
+
+.strikes{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.strike{display:flex;flex-direction:column;align-items:flex-start;gap:3px;padding:8px 14px;min-width:116px;text-align:left;background:var(--panel);border-color:var(--line)}
+.strike .k{display:flex;align-items:center;gap:6px;font-weight:600;font-size:14px}
+.strike .k small{font-size:10px;padding:1px 6px;border-radius:4px;background:var(--blue-bg);color:#8ab8ff;letter-spacing:.05em}
+.strike .px{display:flex;gap:10px;font-size:12px}
+.strike.on{border-color:var(--blue);background:var(--blue-bg);box-shadow:0 0 0 1px var(--blue) inset}
+.strike.loading{animation:pulse .9s ease-in-out infinite}
+
+.toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px;padding:8px 10px;background:var(--panel);border:1px solid var(--line);border-radius:10px}
+.toolbar .sep{width:1px;align-self:stretch;background:var(--line)}
+.toolbar label.follow{display:inline-flex;align-items:center;gap:6px;color:var(--muted);cursor:pointer}
+#toggles{display:flex;gap:6px;flex-wrap:wrap}
+select{padding:6px 28px 6px 10px;appearance:none;background-image:linear-gradient(45deg,transparent 50%,#8a93a1 50%),linear-gradient(135deg,#8a93a1 50%,transparent 50%);background-position:calc(100% - 15px) 55%,calc(100% - 10px) 55%;background-size:5px 5px;background-repeat:no-repeat}
+
+#statusRow{display:flex;gap:10px;align-items:center;margin-bottom:8px;color:var(--muted);min-height:24px}
+
+.box{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:10px}
+.box h3,.panel h3{margin:0 0 8px;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:var(--muted)}
+.signal{border-left:3px solid var(--line2);color:var(--muted)}
+.signal.live{border-color:rgba(34,197,94,.5);border-left-color:var(--up);background:linear-gradient(90deg,var(--up-bg),var(--panel) 60%);color:var(--text)}
+.signal.stale{border-left-color:var(--amber)}
+.sig-h{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-bottom:4px;color:var(--text)}
+.sig-h b:first-of-type{font-size:14px}
+
+#wrap{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-start;margin-bottom:10px}
+#charts{flex:1;min-width:480px}
+#side2{width:300px;flex:none}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 10px 6px;margin-bottom:10px;overflow:hidden}
+.ph{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.ph h3{margin:0}
+.ph #title{font-size:14px;text-transform:none;letter-spacing:0;color:var(--text)}
+
+table{width:100%;text-align:right;border-collapse:collapse}
+th{color:var(--muted);font-weight:500;font-size:11px;text-transform:uppercase;letter-spacing:.05em;padding:4px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:4px 8px;border-bottom:1px solid #10141a;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+tbody tr:hover td,table tr:hover td{background:rgba(255,255,255,.025)}
+#days td:first-child,#days th:first-child,#liveList td:nth-child(-n+2),#liveList th:nth-child(-n+2),#list td:nth-child(-n+3),#list th:nth-child(-n+3){text-align:left}
+#book td:first-child,#book th:first-child{text-align:left}
+.scroll{max-height:320px;overflow:auto}
+.scroll th{position:sticky;top:0;background:var(--panel)}
+#liveList p{margin:8px 0 4px;color:var(--muted)}
+
+.ratio{display:flex;height:5px;border-radius:3px;overflow:hidden;background:var(--down);margin:6px 0 4px}
+.ratio i{background:var(--up)}
+.kv{display:flex;justify-content:space-between;gap:10px;color:var(--muted)}
+.kv b{color:var(--text)}
+
+details.box>summary{cursor:pointer;list-style:none;display:flex;gap:8px;align-items:center;color:var(--muted)}
+details.box>summary::-webkit-details-marker{display:none}
+details.box>summary::before{content:"▸";color:var(--dim);transition:transform .12s}
+details.box[open]>summary::before{transform:rotate(90deg)}
+details.box>summary b{color:var(--text);font-size:13px}
+details.box>*:not(summary){margin-top:10px}
+details.side-d>summary h3{margin:0;flex:1}
+details.side-d[open]>summary h3{color:var(--text)}
+
+.real{border-color:rgba(239,68,68,.45);background:linear-gradient(180deg,rgba(239,68,68,.07),var(--panel) 90px)}
+.real h3{color:#ff8b8b}
+.real .what{font-size:14px;margin:4px 0 8px}
+.lbl{color:var(--muted);min-width:34px}
+.sub{border-top:1px solid var(--line);padding-top:8px;margin:8px 0}
+#realMsg{margin:6px 0;word-break:break-word}
+#preview,#wPreview{margin:2px 0 8px;color:var(--muted)}
+#openList .box{margin:6px 0;padding:8px 10px;background:var(--panel2)}
+
+#bar{position:fixed;left:0;right:0;top:0;height:3px;overflow:hidden;opacity:0;transition:opacity .15s;z-index:9}
+#bar.on{opacity:1}
+#bar::before{content:"";display:block;height:100%;width:35%;background:linear-gradient(90deg,transparent,var(--blue),transparent);animation:slide 1s linear infinite}
+
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes pulse{50%{opacity:.55}}
+@keyframes slide{from{transform:translateX(-100%)}to{transform:translateX(380%)}}
+@media(max-width:900px){#side2{width:100%}#charts{min-width:0}}
 </style>
-<div class="row"><b id="head">Loading…</b></div>
-<div class="row" id="strikes"></div>
-<div class="row"><button id="CE">CE</button><button id="PE">PE</button>
-<label><input type="checkbox" id="follow" checked> follow ATM</label>
-<select id="min"><option value="1">1 min</option><option value="3">3 min</option></select>
-<select id="strategy"></select><span id="toggles"></span></div>
-<div class="row" id="status"></div>
-<div class="box" id="signal"></div>
-<div id="wrap"><div id="charts"><b id="title">Option</b><div id="option"></div>
-<div id="rsiBox"><b>Option RSI 14</b><div id="rsi"></div></div><b>NIFTY</b><div id="nifty"></div></div>
-<div id="side2">
-<div class="box"><b>Paper order (no real orders)</b>
-<div class="row">SL <input type="number" id="slp" value="10" min="0.05" step="0.5"> Target <input type="number" id="tgp" value="15" min="0.05" step="0.5"></div>
-<div class="row"><button id="buy">Paper BUY</button><button id="exit">Exit</button></div><div id="pos"></div></div>
-<div class="box" id="book"></div>
-<div class="box"><b>Is my SL safe? (this option, chart timeframe)</b><div id="slbox">Waiting for candles…</div></div>
-<div class="box"><b>LLM prompt</b><div class="row"><button id="make">Generate and copy</button></div><textarea id="prompt" readonly></textarea></div>
-<div class="box" style="border-color:#e5534b"><b class="r">REAL order · 1 lot</b><div id="realState">Checking…</div>
-<div class="row"><b id="what"></b></div>
-<div class="row">Limit <input type="number" id="rl" step="0.05"><button id="ask">Use ask</button></div>
-<div class="row">SL <input type="number" id="rsl" value="10"> Tgt <input type="number" id="rtg" value="15"></div>
-<div class="row">Trail <input type="number" id="trail" value="0" min="0"></div>
-<div id="preview"></div>
-<div class="row"><button id="realBuy" style="width:100%;border-color:#e5534b" disabled>Place REAL order</button></div>
-<div style="border-top:1px solid #444;padding-top:6px;margin-bottom:6px"><b>Waiting limit (buy lower)</b>
-<div class="row">Price <input type="number" id="wl" step="0.05"></div><div id="wPreview"></div>
-<div class="row"><button id="waitBuy" style="width:100%" disabled>Place WAITING order</button></div></div>
-<div id="realMsg"></div><div id="openList"></div>
-<div class="row"><button id="ipCheck">Check IP</button></div><div id="ipInfo"></div></div>
-</div></div>
-<div class="row"><label><input type="checkbox" id="today" checked> Today's trades only</label></div>
-<details class="box" id="dLive"><summary><b>Live trades (Dhan)</b></summary><div id="liveList" style="max-height:320px;overflow:auto"></div></details>
-<details class="box" id="dDays"><summary><b>Paper trades by day</b> (1 lot of 65, after charges; test fills excluded)</summary><div id="days"></div></details>
-<details class="box" id="dList"><summary><b>All paper trades</b></summary><button id="csv">Download CSV</button><div id="list" style="max-height:320px;overflow:auto"></div></details>
+
+<div id="bar"></div>
+<div class="top">
+  <div class="stats" id="head"><span class="muted">Loading…</span></div>
+</div>
+<div class="strikes" id="strikes"></div>
+<div class="toolbar">
+  <div class="seg"><button id="CE">CE</button><button id="PE">PE</button></div>
+  <label class="follow"><input type="checkbox" id="follow" checked> follow ATM</label>
+  <select id="min"><option value="1">1 min</option><option value="3">3 min</option></select>
+  <select id="strategy"></select>
+  <span class="sep"></span>
+  <span id="toggles"></span>
+</div>
+<div id="statusRow"><span id="status"></span><span class="pill busy" id="busyPill" hidden></span></div>
+<div class="box signal" id="signal"></div>
+<div id="wrap">
+  <div id="charts">
+    <div class="panel"><div class="ph"><h3 id="title">Option</h3><span class="pill sync" id="syncBadge" hidden>X-axis synced</span></div><div id="option"></div></div>
+    <div class="panel" id="rsiBox"><div class="ph"><h3>Option RSI 14</h3></div><div id="rsi"></div></div>
+    <div class="panel"><div class="ph"><h3>NIFTY</h3></div><div id="nifty"></div></div>
+  </div>
+  <div id="side2">
+    <div class="box"><h3>Paper order (no real orders)</h3>
+      <div class="row"><span class="lbl">SL</span><input type="number" id="slp" value="10" min="0.05" step="0.5"><span class="lbl">Target</span><input type="number" id="tgp" value="15" min="0.05" step="0.5"></div>
+      <div class="row"><button id="buy" class="b-buy">Paper BUY</button><button id="exit" class="b-exit">Exit</button></div><div id="pos" class="muted"></div></div>
+    <details class="box side-d" id="dBook"><summary><h3>Depth</h3></summary><div id="book"></div></details>
+    <div class="box real"><h3>REAL order · 1 lot</h3><div id="realState">Checking…</div>
+      <div class="what"><b id="what"></b></div>
+      <div class="row"><span class="lbl">Limit</span><input type="number" id="rl" step="0.05"><button id="ask">Use ask</button></div>
+      <div class="row"><span class="lbl">SL</span><input type="number" id="rsl" value="10"><span class="lbl">Tgt</span><input type="number" id="rtg" value="15"></div>
+      <div class="row"><span class="lbl">Trail</span><input type="number" id="trail" value="0" min="0"></div>
+      <div id="preview"></div>
+      <div class="row"><button id="realBuy" class="b-danger b-wide" disabled>Place REAL order</button></div>
+      <div class="sub"><h3 style="margin-bottom:6px">Waiting limit (buy lower)</h3>
+        <div class="row"><span class="lbl">Price</span><input type="number" id="wl" step="0.05"></div><div id="wPreview"></div>
+        <div class="row tight"><button id="waitBuy" class="b-warn b-wide" disabled>Place WAITING order</button></div></div>
+      <div id="realMsg"></div><div id="openList"></div>
+      <div class="row"><button id="ipCheck">Check IP</button></div><div id="ipInfo"></div></div>
+    <details class="box side-d" id="dSL"><summary><h3>Is my SL safe? (this option, chart timeframe)</h3></summary><div id="slbox">Waiting for candles…</div></details>
+    <details class="box side-d" id="dLLM"><summary><h3>LLM prompt</h3></summary><div class="row"><button id="make" class="b-primary">Generate and copy</button></div><textarea id="prompt" readonly></textarea></details>
+  </div>
+</div>
+<div class="row"><label class="chip" style="color:var(--text)"><input type="checkbox" id="today" checked><i style="--c:var(--blue)"></i>Today's trades only</label></div>
+<details class="box" id="dLive"><summary><b>Live trades (Dhan)</b></summary><div id="liveList" class="scroll"></div></details>
+<details class="box" id="dDays"><summary><b>Paper trades by day</b> <span>(1 lot of 65, after charges; test fills excluded)</span></summary><div id="days"></div></details>
+<details class="box" id="dList"><summary><b>All paper trades</b></summary><div class="row"><button id="csv">Download CSV</button></div><div id="list" class="scroll"></div></details>
 <script>
 const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const fmt = v => v == null || v === '' || isNaN(v) ? (v ?? '–') : Number(v).toLocaleString('en-IN');
+const sgn = v => (+v >= 0 ? 'g' : 'r');
+// Set by the server from LIVECHART_CHARTS in .env. Opening the file directly leaves it unset (independent).
+const SYNC = '__CHARTS__' === 'sync';
 const NAMES = {ema9:'EMA 9', ema20:'EMA 20', vwap:'VWAP', bb:'Bollinger', st:'Supertrend', rsi:'RSI', pivots:'Pivots'};
-const COLORS = {ema9:'#4c9aff', ema20:'#f08c00', vwap:'#a78bfa', bbu:'#777', bbl:'#777', st:'#2fb67c'};
+const COLORS = {ema9:'#38bdf8', ema20:'#fb923c', vwap:'#c084fc', bbu:'#64748b', bbl:'#64748b', st:'#facc15', rsi:'#60a5fa'};
+const LEGEND = {...COLORS, bb:'#64748b', pivots:'#94a3b8'};
+const UI = {panel:'#07090c', grid:'#11151b', border:'#1b2028', text:'#8a93a1', up:'#22c55e', down:'#ef4444', cross:'#475569'};
 const store = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem(k)); localStorage.setItem(k, JSON.stringify(v)); } catch (e) { return null; } };
 let show = store('show') || {ema9:true, ema20:true, vwap:true, bb:false, st:true, rsi:true, pivots:true};
 let side = 'CE', strike = null, meta, data, shown = '', ticks = 0, pos = null, trades = null;
 
+// ---------- busy lock: while something is processing, controls are disabled ----------
+let working = null, switchTimer = null;
+const BUSY_TEXT = {switch:'Loading chart…', paper:'Saving paper trade…', order:'Sending order. Do not click again…', cancel:'Cancelling order…', ip:'Contacting Dhan…'};
+function lockDynamic() { if (working) document.querySelectorAll('#strikes button,#openList button,#ipInfo button').forEach(b => b.disabled = true); }
+function setBusy(name, btn) {
+  working = name;
+  document.body.classList.toggle('busy', !!name);
+  $('bar').classList.toggle('on', !!name);
+  document.querySelectorAll('button.loading').forEach(b => b.classList.remove('loading'));
+  document.querySelectorAll('button,select').forEach(el => el.disabled = !!name);
+  if (name && btn) btn.classList.add('loading');
+  $('busyPill').hidden = !name; $('busyPill').textContent = BUSY_TEXT[name] || '';
+  if (!name) preview();                         // the order buttons go back to their own rules
+}
+async function run(name, fn, btn) {
+  if (working) return;
+  setBusy(name, btn);
+  try { return await fn(); } finally { setBusy(null); }
+}
+// A chart switch (strike, CE/PE, timeframe, strategy) is finished when the poll draws the new data.
+function beginSwitch(btn) {
+  if (working) return false;
+  disarm(); setBusy('switch', btn);
+  clearTimeout(switchTimer); switchTimer = setTimeout(() => { if (working === 'switch') setBusy(null); }, 15000);
+  return true;
+}
+function endSwitch() { if (working === 'switch') { clearTimeout(switchTimer); setBusy(null); } }
+
+// ---------- charts ----------
 function make(id, height, keys, candles) {
   const chart = LightweightCharts.createChart($(id), {height, width: $(id).clientWidth,
-    layout: {background: {color: '#161513'}, textColor: '#bbb'}, grid: {vertLines: {color: '#262522'}, horzLines: {color: '#262522'}},
-    timeScale: {timeVisible: true, secondsVisible: false}});
+    layout: {background: {color: UI.panel}, textColor: UI.text, fontSize: 11},
+    grid: {vertLines: {color: UI.grid}, horzLines: {color: UI.grid}},
+    crosshair: {mode: 0, vertLine: {color: UI.cross, labelBackgroundColor: '#1e293b'}, horzLine: {color: UI.cross, labelBackgroundColor: '#1e293b'}},
+    rightPriceScale: {borderColor: UI.border, minimumWidth: 76},   // same width everywhere so the time axes line up
+    timeScale: {timeVisible: true, secondsVisible: false, borderColor: UI.border}});
   const series = {};
-  if (candles) series.candles = chart.addCandlestickSeries();
-  keys.forEach(k => series[k] = chart.addLineSeries({color: COLORS[k] || '#4c9aff', lineWidth: 1, priceLineVisible: false, lastValueVisible: false}));
-  return {chart, el: $(id), series, last: {}, lines: []};
+  if (candles) series.candles = chart.addCandlestickSeries({upColor: UI.up, downColor: UI.down, borderUpColor: UI.up, borderDownColor: UI.down, wickUpColor: UI.up, wickDownColor: UI.down});
+  keys.forEach(k => series[k] = chart.addLineSeries({color: COLORS[k] || '#4c9aff', lineWidth: k === 'vwap' ? 2 : 1, priceLineVisible: false, lastValueVisible: k === 'rsi'}));
+  return {chart, el: $(id), series, last: {}, lines: [], times: []};
 }
 const overlays = ['ema9','ema20','vwap','bbu','bbl','st'];
-const panes = {option: make('option', 380, overlays, true), rsi: make('rsi', 110, ['rsi']), nifty: make('nifty', 260, overlays.filter(k => k !== 'vwap'), true)};
-addEventListener('resize', () => Object.values(panes).forEach(p => p.chart.applyOptions({width: p.el.clientWidth})));
+const panes = {option: make('option', 380, overlays, true), rsi: make('rsi', 120, ['rsi']), nifty: make('nifty', 260, overlays.filter(k => k !== 'vwap'), true)};
+[70, 30].forEach(p => panes.rsi.series.rsi.createPriceLine({price: p, color: '#334155', lineStyle: 2, lineWidth: 1, axisLabelVisible: false, title: ''}));
+const fit = () => Object.values(panes).forEach(p => p.chart.applyOptions({width: p.el.clientWidth}));
+new ResizeObserver(fit).observe($('charts'));
+
+// ---------- x-axis sync (only when LIVECHART_CHARTS=sync) ----------
+// Panes hold different candles (an option can start later than NIFTY), so they are linked by TIME, not bar number.
+let lead = 'option';
+const stepSec = () => 60 * (+$('min').value || 1);
+function timeAt(ts, x, step) {                      // bar position (may be fractional or off the ends) -> time
+  const n = ts.length;
+  if (x <= 0) return ts[0] + x * step;
+  if (x >= n - 1) return ts[n - 1] + (x - (n - 1)) * step;
+  const i = Math.floor(x);
+  return ts[i] + (x - i) * (ts[i + 1] - ts[i]);
+}
+function indexAt(ts, t, step) {                     // time -> bar position
+  const n = ts.length;
+  if (t <= ts[0]) return (t - ts[0]) / step;
+  if (t >= ts[n - 1]) return n - 1 + (t - ts[n - 1]) / step;
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (ts[mid] <= t) lo = mid; else hi = mid; }
+  return lo + (t - ts[lo]) / (ts[hi] - ts[lo]);
+}
+function syncFrom(name) {
+  if (!SYNC) return;
+  const src = panes[name], r = src.chart.timeScale().getVisibleLogicalRange();
+  if (!r || !src.times.length) return;
+  const step = stepSec(), from = timeAt(src.times, r.from, step), to = timeAt(src.times, r.to, step);
+  for (const [n, p] of Object.entries(panes)) {
+    if (n === name || !p.times.length) continue;
+    const a = indexAt(p.times, from, step), b = indexAt(p.times, to, step), cur = p.chart.timeScale().getVisibleLogicalRange();
+    if (cur && Math.abs(cur.from - a) < 0.02 && Math.abs(cur.to - b) < 0.02) continue;
+    p.chart.timeScale().setVisibleLogicalRange({from: a, to: b});
+  }
+}
+Object.entries(panes).forEach(([name, p]) => {
+  // Only the pane the person is using drives the others, so the panes never fight each other.
+  ['pointerenter', 'pointerdown', 'wheel', 'touchstart'].forEach(ev => p.el.addEventListener(ev, () => { lead = name; }, {capture: true, passive: true}));
+  p.chart.timeScale().subscribeVisibleLogicalRangeChange(() => { if (lead === name) syncFrom(name); });
+});
+$('syncBadge').hidden = !SYNC;
 
 function draw(pane, d, reset) {
+  pane.times = d.candles.map(c => c.time);
   for (const [k, s] of Object.entries(pane.series)) {
     let rows = d[k]; const last = pane.last[k];
     if (k === 'rsi') { const at = new Map(rows.map(r => [r.time, r])); rows = d.candles.map(c => at.get(c.time) || {time: c.time}); }
@@ -74,7 +307,7 @@ function draw(pane, d, reset) {
     pane.last[k] = rows.length ? rows[rows.length - 1].time : undefined;
     if (k !== 'candles') s.applyOptions({visible: show[k.startsWith('bb') ? 'bb' : k] !== false});
   }
-  if (reset) centre(pane, d.candles.length);
+  if (reset && !SYNC) centre(pane, d.candles.length);
 }
 // Few candles sit in the middle; later the newest candle keeps free space on its right.
 function centre(pane, n) {
@@ -97,7 +330,7 @@ async function loadMeta() {
 async function poll() {
   if (!trades || ticks % 5 === 0) await loadTrades();
   if (!meta || !meta.expiry || ++ticks % 30 === 0) await loadMeta();
-  if (!meta.expiry) { $('head').textContent = 'No data yet. Click "Load / repair from Dhan" or run scripts/record_live.py.'; return; }
+  if (!meta.expiry) { $('head').innerHTML = '<span class="muted">No data yet. Click "Load / repair from Dhan" or run scripts/record_live.py.</span>'; return; }
   const q = params().toString(), res = await fetch('data?' + q);
   if (!res.ok) throw new Error(res.statusText);
   const d = await res.json();
@@ -106,17 +339,19 @@ async function poll() {
   if ($('follow').checked && strike !== d.atm) { strike = d.atm; return; }
   const reset = q !== shown; shown = q;
   Object.keys(panes).forEach(k => draw(panes[k], k === 'nifty' ? d.nifty : d.option, reset));
-  panes.option.series.candles.setMarkers(d.markers.map(time => ({time, position: 'belowBar', color: '#2fb67c', shape: 'arrowUp', text: 'BUY'})));
+  if (SYNC) { if (reset) centre(panes.option, d.option.candles.length); syncFrom(reset ? 'option' : lead); }
+  panes.option.series.candles.setMarkers(d.markers.map(time => ({time, position: 'belowBar', color: UI.up, shape: 'arrowUp', text: 'BUY'})));
   $('rsiBox').style.visibility = show.rsi ? 'visible' : 'hidden';
-  priceLines(panes.nifty, show.pivots ? Object.entries(d.nifty.levels).map(([n, p]) => [n, p, '#888']) : []);
+  priceLines(panes.nifty, show.pivots ? Object.entries(d.nifty.levels).map(([n, p]) => [n, p, '#64748b']) : []);
   checkPosition();
   const mine = pos && pos.name === `${side}_${strike}` && pos.expiry === meta.expiry && !pos.closed;
-  priceLines(panes.option, mine ? [['Entry', pos.entry, '#4c9aff'], ['SL', pos.sl, '#e5534b'], ['Target', pos.target, '#2fb67c']] : []);
+  priceLines(panes.option, mine ? [['Entry', pos.entry, '#3b82f6'], ['SL', pos.sl, UI.down], ['Target', pos.target, UI.up]] : []);
   render();
+  if (reset) endSwitch();
 }
 function signalText() {
   const box = $('signal');
-  box.style.borderColor = '';
+  box.className = 'box signal';
   if (!$('strategy').value) { box.textContent = 'Select a strategy to see order signals.'; return; }
   const time = data.markers[data.markers.length - 1];
   const candle = data.option.candles.find(c => c.time === time);
@@ -125,13 +360,14 @@ function signalText() {
   const closed = time + 60 * +$('min').value;            // when the signal candle closed (IST-shifted)
   const age = Date.now() / 1000 + 19800 - closed;
   const active = data.quote?.live && age >= 0 && age < 180;
-  if (active) box.style.borderColor = '#2fb67c';
-  box.innerHTML = `<b class="${active ? 'g' : ''}">${active ? 'SIGNAL' : 'EXPIRED (do not act)'}: BUY ${strike} ${side} LIMIT ${limit.toFixed(2)}</b> &nbsp;|&nbsp; SL ${(limit - sl).toFixed(2)} &nbsp;|&nbsp; Target ${(limit + tg).toFixed(2)}<br>Expiry ${meta.expiry} · candle closed ${new Date(closed * 1000).toISOString().slice(11, 16)} IST · no order is sent`;
+  box.classList.add(active ? 'live' : 'stale');
+  box.innerHTML = `<div class="sig-h"><span class="pill ${active ? 'live' : 'idle'}">${active ? 'SIGNAL' : 'EXPIRED (do not act)'}</span><b>BUY ${strike} ${side} LIMIT ${limit.toFixed(2)}</b><span>SL <b class="r">${(limit - sl).toFixed(2)}</b></span><span>Target <b class="g">${(limit + tg).toFixed(2)}</b></span></div>` +
+    `<div class="muted">Expiry ${meta.expiry} · candle closed ${new Date(closed * 1000).toISOString().slice(11, 16)} IST · no order is sent</div>`;
 }
 function niftyChange() {
   if (!data.prev || !data.spot) return '';
   const d = data.spot - data.prev, sign = d >= 0 ? '+' : '';
-  return `<span class="${d >= 0 ? 'g' : 'r'}">${sign}${d.toFixed(2)} (${sign}${(100 * d / data.prev).toFixed(2)}%)</span>`;
+  return `<span class="${sgn(d)}">${sign}${d.toFixed(2)} (${sign}${(100 * d / data.prev).toFixed(2)}%)</span>`;
 }
 function slGuide() {
   const c = data.option.candles, q = data.quote || {}, atr = data.option.atr;
@@ -143,7 +379,7 @@ function slGuide() {
   const rows = [['Supertrend', st], ['Bollinger lower', last(data.option.bbl)], ['VWAP - 0.5 ATR', vw && vw - 0.5 * atr],
                 ['Swing low - 0.5 ATR', swing - 0.5 * atr], ['Price - 1 ATR', px - atr]]
     .filter(([, v]) => v != null && v < px).map(([n, v]) => [n, v, px - v]);
-  const ratio = sl / atr, tone = ratio < 1 ? 'r' : ratio < 1.5 ? '' : 'g';
+  const ratio = sl / atr, tone = ratio < 1 ? 'r' : ratio < 1.5 ? 'amber' : 'g';
   // How often did a buy at each recent close hit the stop before the target within 10 candles?
   let stop = 0, hit = 0, none = 0;
   for (let i = Math.max(0, c.length - 120); i < c.length - 10; i++) {
@@ -153,24 +389,34 @@ function slGuide() {
   }
   const n = stop + hit + none || 1, pc = x => Math.round(100 * x / n);
   $('slbox').innerHTML = `ATR(14) on ${tf} min: <b>${atr}</b> pts<br><span class="${tone}">Your SL ${sl} = ${ratio.toFixed(1)} × ATR: ${ratio < 1 ? 'smaller than a normal candle, likely hit by noise' : ratio < 1.5 ? 'borderline' : 'wider than normal noise'}</span>` +
-    `<table><tr><th>Method</th><th>Level</th><th>Away</th></tr>` + rows.map(([name, v, d]) => `<tr><td>${name}</td><td>${v.toFixed(2)}</td><td><a href="#" data-sl="${d.toFixed(1)}">${d.toFixed(1)}</a> ${sl >= d ? '✓' : ''}</td></tr>`).join('') + `</table>` +
-    `✓ = your SL reaches that level. Click a distance to use it.<br>Buying at each of the last ${n} closes, next 10 candles: stop first <b class="r">${pc(stop)}%</b>, target first <b class="g">${pc(hit)}%</b>, neither ${pc(none)}% (a candle touching both counts as stop).`;
+    `<table><tr><th>Method</th><th>Level</th><th>Away</th></tr>` + rows.map(([name, v, d]) => `<tr><td>${name}</td><td>${v.toFixed(2)}</td><td><a href="#" data-sl="${d.toFixed(1)}">${d.toFixed(1)}</a> ${sl >= d ? '<span class="g">✓</span>' : ''}</td></tr>`).join('') + `</table>` +
+    `<span class="muted">✓ = your SL reaches that level. Click a distance to use it.</span><br>Buying at each of the last ${n} closes, next 10 candles: stop first <b class="r">${pc(stop)}%</b>, target first <b class="g">${pc(hit)}%</b>, neither ${pc(none)}% <span class="muted">(a candle touching both counts as stop).</span>`;
 }
-$('slbox').onclick = e => { const v = e.target.dataset?.sl; if (!v) return; e.preventDefault(); $('rsl').value = v; disarm(); preview(); };
+$('slbox').onclick = e => { const v = e.target.dataset?.sl; if (!v) return; e.preventDefault(); if (working) return; $('rsl').value = v; disarm(); preview(); };
 function render() {
   signalText(); slGuide();
   const v = data.vix, q = data.quote || {};
-  $('head').innerHTML = `NIFTY ${data.spot?.toFixed(2)} ${niftyChange()} &nbsp; India VIX ${v ? `${v.last.toFixed(2)} <span class="${v.change >= 0 ? 'r' : 'g'}">(${v.change.toFixed(2)})</span>` : 'n/a'} &nbsp; Expiry ${meta.expiry}`;
-  $('strikes').innerHTML = data.chain.map(c => `<button data-k="${c.strike}" class="${c.strike === strike ? 'on' : ''}">${c.strike}${c.strike === data.atm ? ' ATM' : ''}<br><span class="g">CE ${c.CE?.toFixed(2) ?? '–'}</span> <span class="r">PE ${c.PE?.toFixed(2) ?? '–'}</span></button>`).join('');
-  ['CE','PE'].forEach(s => $(s).className = s === side ? 'on' : '');
+  $('head').innerHTML = `<div class="stat"><small>NIFTY</small><b>${data.spot?.toFixed(2)}</b>${niftyChange()}</div>` +
+    `<div class="stat"><small>India VIX</small><b>${v ? v.last.toFixed(2) : 'n/a'}</b>${v ? `<span class="${v.change >= 0 ? 'r' : 'g'}">${v.change >= 0 ? '+' : ''}${v.change.toFixed(2)}</span>` : ''}</div>` +
+    `<div class="stat"><small>Expiry</small><b>${meta.expiry}</b></div>`;
+  const switching = working === 'switch';
+  $('strikes').innerHTML = data.chain.map(c => `<button data-k="${c.strike}" class="strike ${c.strike === strike ? 'on' : ''} ${switching && c.strike === strike ? 'loading' : ''}"><span class="k">${c.strike}${c.strike === data.atm ? '<small>ATM</small>' : ''}</span><span class="px"><span class="g">CE ${c.CE?.toFixed(2) ?? '–'}</span><span class="r">PE ${c.PE?.toFixed(2) ?? '–'}</span></span></button>`).join('');
+  ['CE','PE'].forEach(s => { $(s).classList.toggle('on', s === side); $(s).classList.toggle('loading', switching && s === side); });
   $('title').textContent = `${strike} ${side}  ${q.ltp?.toFixed(2) ?? ''}`;
-  $('status').textContent = data.error || (q.live ? 'LIVE. Signals use closed 3-min candles.' : 'NOT LIVE: showing last available prices.') + (data.partial ? ` ${data.partial} incomplete minute(s): use Load / repair.` : '');
-  $('book').innerHTML = q.levels ? `<b>Depth</b><table><tr><th>Qty</th><th>Bid</th><th>Ask</th><th>Qty</th></tr>` + q.levels.map(l => `<tr><td>${l.bid_quantity}</td><td class="g">${l.bid_price}</td><td class="r">${l.ask_price}</td><td>${l.ask_quantity}</td></tr>`).join('') + `</table>Total buy ${q.total_buy}<br>Total sell ${q.total_sell}<br>OI ${q.oi}` : 'Depth appears while the recorder is running.';
+  const live = !!q.live, note = data.partial ? ` ${data.partial} incomplete minute(s): use Load / repair.` : '';
+  $('status').innerHTML = data.error ? `<span class="pill stale">ERROR</span> ${esc(data.error)}`
+    : `<span class="pill ${live ? 'live' : 'idle'}">${live ? 'LIVE' : 'NOT LIVE'}</span> ${live ? 'Signals use closed 3-min candles.' : 'Showing last available prices.'}${esc(note)}`;
+  const tb = +q.total_buy, ts = +q.total_sell, share = tb + ts > 0 ? 100 * tb / (tb + ts) : 50;
+  $('book').innerHTML = q.levels ? `<table><tr><th>Qty</th><th>Bid</th><th>Ask</th><th>Qty</th></tr>` + q.levels.map(l => `<tr><td>${fmt(l.bid_quantity)}</td><td class="g">${l.bid_price}</td><td class="r">${l.ask_price}</td><td>${fmt(l.ask_quantity)}</td></tr>`).join('') + `</table>` +
+    `<div class="ratio" title="Total buy vs total sell quantity"><i style="width:${share.toFixed(1)}%"></i></div>` +
+    `<div class="kv">Total buy <b class="g">${fmt(q.total_buy)}</b></div><div class="kv">Total sell <b class="r">${fmt(q.total_sell)}</b></div><div class="kv">OI <b>${fmt(q.oi)}</b></div>` : '<span class="muted">Depth appears while the recorder is running.</span>';
   const h = data.held;
-  $('pos').innerHTML = pos ? `${pos.name} ${pos.test ? '(test fill)' : ''}<br>Entry ${pos.entry} · SL ${pos.sl} · Target ${pos.target}<br>${pos.closed ? `Closed (${pos.closed}) at ${pos.out}: ${(pos.out - pos.entry).toFixed(2)} pts` : h ? `Open P&L ${(h.ltp - pos.entry).toFixed(2)} pts` : 'Open'}` : 'No paper position.';
+  const pnl = pos && !pos.closed && h ? h.ltp - pos.entry : null;
+  $('pos').innerHTML = pos ? `<b style="color:var(--text)">${pos.name}</b> ${pos.test ? '(test fill)' : ''}<br>Entry ${pos.entry} · SL <span class="r">${pos.sl}</span> · Target <span class="g">${pos.target}</span><br>${pos.closed ? `Closed (${pos.closed}) at ${pos.out}: <b class="${sgn(pos.out - pos.entry)}">${(pos.out - pos.entry).toFixed(2)} pts</b>` : h ? `Open P&amp;L <b class="${sgn(pnl)}">${pnl.toFixed(2)} pts</b>` : 'Open'}` : 'No paper position.';
+  lockDynamic();
 }
 const price = (q, key) => q.live && q.levels ? +q.levels[0][key] : q.ltp;
-function close(reason) { pos.closed = reason; pos.out = price(data.held, 'bid_price'); saveTrade(pos); }
+function close(reason) { pos.closed = reason; pos.out = price(data.held, 'bid_price'); return saveTrade(pos); }
 async function saveTrade(trade) {
   const res = await fetch('trades', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(trade)});
   if (res.ok) applyTrades(await res.json()); else { alert('Paper trade was not saved'); await loadTrades(); }
@@ -186,10 +432,10 @@ function applyTrades(rows) {
   const sum = a => a.reduce((x, y) => x + y, 0);
   $('days').innerHTML = `<table><tr><th>Date</th><th>Trades</th><th>Wins</th><th>Accuracy</th><th>Profit Rs</th><th>Loss Rs</th><th>Net Rs</th></tr>` +
     Object.entries(days).reverse().map(([d, a]) => { const w = a.filter(x => x > 0).length;
-      return `<tr><td>${d}</td><td>${a.length}</td><td>${w}</td><td>${(100 * w / a.length).toFixed(0)}%</td><td class="g">${sum(a.filter(x => x > 0)).toFixed(0)}</td><td class="r">${sum(a.filter(x => x < 0)).toFixed(0)}</td><td>${sum(a).toFixed(0)}</td></tr>`; }).join('') + '</table>';
+      return `<tr><td>${d}</td><td>${a.length}</td><td>${w}</td><td>${(100 * w / a.length).toFixed(0)}%</td><td class="g">${sum(a.filter(x => x > 0)).toFixed(0)}</td><td class="r">${sum(a.filter(x => x < 0)).toFixed(0)}</td><td class="${sgn(sum(a))}"><b>${sum(a).toFixed(0)}</b></td></tr>`; }).join('') + '</table>';
   const cols = ['date','entry_time','name','entry','sl','target','exit','reason','points','net_rs'];
   $('list').innerHTML = `<table><tr>${cols.map(c => `<th>${c}</th>`).join('')}</tr>` + [...view].reverse().map(r =>
-    `<tr>${cols.map(c => `<td>${r[c] === '' && c === 'exit' ? 'open' : r[c]}${c === 'name' && +r.test === 1 ? ' (test)' : ''}</td>`).join('')}</tr>`).join('') + '</table>';
+    `<tr>${cols.map(c => `<td class="${['points', 'net_rs'].includes(c) && r[c] !== '' ? sgn(r[c]) : c === 'reason' ? (r[c] === 'Target' ? 'g' : r[c] === 'SL' ? 'r' : '') : ''}">${r[c] === '' && c === 'exit' ? 'open' : r[c]}${c === 'name' && +r.test === 1 ? ' (test)' : ''}</td>`).join('')}</tr>`).join('') + '</table>';
 }
 async function loadTrades() {
   const rows = await (await fetch('trades')).json();
@@ -200,14 +446,18 @@ async function loadTrades() {
 let armed = null, typed = false, real = {enabled: false, trades: []};
 const post = (url, body) => fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Token': '__TOKEN__'}, body: JSON.stringify(body)}).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
 const todayIST = () => new Date().toLocaleDateString('en-CA', {timeZone: 'Asia/Kolkata'});
-function disarm() { armed = null; $('realBuy').textContent = 'Place REAL order'; $('waitBuy').textContent = 'Place WAITING order'; }
+function disarm() {
+  armed = null;
+  $('realBuy').textContent = 'Place REAL order'; $('waitBuy').textContent = 'Place WAITING order';
+  $('realBuy').classList.remove('armed'); $('waitBuy').classList.remove('armed');
+}
 function preview() {
   const q = data?.quote, ok = q?.live && q.levels;
   if (ok && !typed && document.activeElement !== $('rl')) $('rl').value = (+q.levels[0].ask_price).toFixed(2);
   const limit = +$('rl').value, sl = +$('rsl').value, tg = +$('rtg').value;
   $('what').textContent = `BUY ${strike} ${side} · ${meta?.expiry || ''}`;
   $('preview').innerHTML = ok && limit ? `Stop <span class="r">${(limit - sl).toFixed(2)}</span> · Target <span class="g">${(limit + tg).toFixed(2)}</span> · Trail ${+$('trail').value || 'off'}<br>Planned loss ≈ Rs ${(sl * 65).toFixed(0)} + charges` : 'Waiting for a live price.';
-  $('realBuy').disabled = !real.enabled || !!real.error || !ok;
+  $('realBuy').disabled = !!working || !real.enabled || !!real.error || !ok;
   const w = +$('wl').value;
   $('wPreview').innerHTML = w ? `Stop <span class="r">${(w - sl).toFixed(2)}</span> · Target <span class="g">${(w + tg).toFixed(2)}</span> (SL, Tgt, Trail from above)` : 'Fills only if the price falls to this.';
   $('waitBuy').disabled = $('realBuy').disabled || !(w > 0);
@@ -215,50 +465,59 @@ function preview() {
 async function loadReal() {
   real = await (await fetch('real')).json();
   $('realState').textContent = !real.enabled ? 'OFF. Add LIVE_ORDERS=1 to .env and restart.' : real.error || '';
-  if (real.enabled && !real.error) $('realState').innerHTML = `ON · Today: gross Rs ${real.realised.toFixed(0)}, charges ≈ Rs ${real.charges.toFixed(0)}<br><b class="${real.net >= 0 ? 'g' : 'r'}">Net ≈ Rs ${real.net.toFixed(0)}</b>`;
-  $('openList').innerHTML = real.trades.filter(t => t.open).map(t => `<div class="box"><b>${t.name}</b> ${t.status}<br>Qty ${t.qty} @ ${t.entry}<br>SL ${t.sl} · Tgt ${t.target} · Trail ${t.trail || 0}${t.status === 'PENDING' ? `<br><button data-id="${t.order_id}">Cancel entry</button>` : ''}</div>`).join('') || (real.enabled ? 'No open live trade.' : '');
+  if (real.enabled && !real.error) $('realState').innerHTML = `<span class="pill live">ON</span> Today: gross Rs ${real.realised.toFixed(0)}, charges ≈ Rs ${real.charges.toFixed(0)}<br><b class="${sgn(real.net)}">Net ≈ Rs ${real.net.toFixed(0)}</b>`;
+  $('openList').innerHTML = real.trades.filter(t => t.open).map(t => `<div class="box"><b>${t.name}</b> <span class="pill ${t.status === 'PENDING' ? 'idle' : 'live'}">${t.status}</span><br>Qty ${t.qty} @ ${t.entry}<br>SL <span class="r">${t.sl}</span> · Tgt <span class="g">${t.target}</span> · Trail ${t.trail || 0}${t.status === 'PENDING' ? `<br><button class="b-exit" data-id="${t.order_id}" style="margin-top:6px">Cancel entry</button>` : ''}</div>`).join('') || (real.enabled ? '<span class="muted">No open live trade.</span>' : '');
+  lockDynamic();
   drawLive();
 }
 function closedTable() {
   const rows = real.closed || [], cols = ['time','name','qty','buy','sell','gross','charges','net'];
   if (!rows.length) return '';
   const sum = k => rows.reduce((a, r) => a + r[k], 0);
-  return `<p><b>Closed today</b> (from Dhan trade book; charges estimated)</p><table><tr>${cols.map(c => `<th>${c}</th>`).join('')}</tr>` +
-    [...rows].reverse().map(r => `<tr>${cols.map(c => `<td class="${c === 'net' ? (r.net >= 0 ? 'g' : 'r') : ''}">${r[c]}</td>`).join('')}</tr>`).join('') +
-    `<tr><th colspan="5">Total closed</th><th>${sum('gross').toFixed(0)}</th><th>${sum('charges').toFixed(0)}</th><th>${sum('net').toFixed(0)}</th></tr></table><p>Orders</p>`;
+  return `<p><b>Closed today</b> <span class="muted">(from Dhan trade book; charges estimated)</span></p><table><tr>${cols.map(c => `<th>${c}</th>`).join('')}</tr>` +
+    [...rows].reverse().map(r => `<tr>${cols.map(c => `<td class="${c === 'net' || c === 'gross' ? sgn(r[c]) : ''}">${r[c]}</td>`).join('')}</tr>`).join('') +
+    `<tr><th colspan="5">Total closed</th><th class="${sgn(sum('gross'))}">${sum('gross').toFixed(0)}</th><th>${sum('charges').toFixed(0)}</th><th class="${sgn(sum('net'))}">${sum('net').toFixed(0)}</th></tr></table><p class="muted">Orders</p>`;
 }
 function drawLive() {
   const only = $('today').checked, cols = ['time','name','qty','entry','sl','target','trail','status'];
   const rows = real.trades.filter(t => !only || t.time.startsWith(todayIST()));
-  $('liveList').innerHTML = closedTable() + (rows.length ? `<table><tr>${cols.map(c => `<th>${c}</th>`).join('')}</tr>` + rows.map(t => `<tr>${cols.map(c => `<td>${t[c] ?? ''}${c === 'status' && t.error ? ' ' + t.error : ''}</td>`).join('')}</tr>`).join('') + '</table>' : 'No live trades.');
+  $('liveList').innerHTML = closedTable() + (rows.length ? `<table><tr>${cols.map(c => `<th>${c}</th>`).join('')}</tr>` + rows.map(t => `<tr>${cols.map(c => `<td class="${c === 'status' ? (t.status === 'TRADED' ? 'g' : t.error || /REJECT|CANCEL/i.test(t.status) ? 'r' : '') : ''}">${t[c] ?? ''}${c === 'status' && t.error ? ' ' + esc(t.error) : ''}</td>`).join('')}</tr>`).join('') + '</table>' : '<span class="muted">No live trades.</span>');
 }
 async function send(button, limit, waiting) {
+  if (working) return;
   if (!armed || armed.waiting !== waiting) {
     disarm();
     const order = {id: Date.now(), name: `${side}_${strike}`, expiry: meta.expiry, waiting, limit, sl: +$('rsl').value, target: +$('rtg').value, trail: +$('trail').value};
     armed = order; $('realMsg').textContent = '';
     button.textContent = `CLICK AGAIN: BUY ${strike} ${side} @ ${order.limit.toFixed(2)}`;
+    button.classList.add('armed');
     setTimeout(() => { if (armed === order) disarm(); }, 5000);
     return;
   }
   if (Date.now() - armed.id < 600) return;   // an accidental double-click must not send
-  const order = armed; disarm(); $('realMsg').textContent = 'Sending…';
-  try {
-    const r = await post('real', order);
-    $('realMsg').textContent = r.blocked ? `NOT SENT: ${r.blocked}` : r.error ? r.error : `${r.status} ${r.order_id} ${r.message}`;
-  } catch (err) {
-    $('realMsg').textContent = err.message === '403' ? 'NOT SENT: this page is out of date. Press Ctrl+F5, then try again.'
-      : `No reply (${err.message}). CHECK THE DHAN APP before trying again.`;
-  }
-  loadReal();
+  const order = armed; disarm();
+  await run('order', async () => {
+    $('realMsg').textContent = 'Sending…';
+    try {
+      const r = await post('real', order);
+      $('realMsg').innerHTML = r.blocked ? `<span class="r">NOT SENT: ${esc(r.blocked)}</span>` : r.error ? `<span class="r">${esc(r.error)}</span>` : `<span class="g">${esc(`${r.status} ${r.order_id} ${r.message}`)}</span>`;
+    } catch (err) {
+      $('realMsg').innerHTML = `<span class="r">${err.message === '403' ? 'NOT SENT: this page is out of date. Press Ctrl+F5, then try again.'
+        : `No reply (${esc(err.message)}). CHECK THE DHAN APP before trying again.`}</span>`;
+    }
+    await loadReal();
+  }, button);
 }
 $('realBuy').onclick = () => send($('realBuy'), +$('rl').value, false);
 $('waitBuy').onclick = () => send($('waitBuy'), +$('wl').value, true);
 $('wl').oninput = () => { disarm(); preview(); };
-$('openList').onclick = async e => {
-  if (!e.target.dataset.id) return;
-  const r = await post('real-cancel', {order_id: e.target.dataset.id});
-  $('realMsg').textContent = r.blocked || 'Cancel requested.'; loadReal();
+$('openList').onclick = e => {
+  const b = e.target.closest('button');
+  if (!b || !b.dataset.id) return;
+  run('cancel', async () => {
+    const r = await post('real-cancel', {order_id: b.dataset.id});
+    $('realMsg').textContent = r.blocked || 'Cancel requested.'; await loadReal();
+  }, b);
 };
 ['rl', 'rsl', 'rtg', 'trail'].forEach(id => $(id).oninput = () => { if (id === 'rl') typed = true; disarm(); preview(); });
 $('ask').onclick = () => { typed = false; disarm(); preview(); };
@@ -268,17 +527,17 @@ async function checkIP() {
   try {
     const i = await (await fetch('ip')).json();
     if (i.error) { $('ipInfo').textContent = 'IP check failed: ' + i.error; return; }
-    $('ipInfo').innerHTML = `This computer: ${i.detectedIP || 'n/a'}<br>Registered: ${i.primaryIP || 'none'}${i.secondaryIP ? ', ' + i.secondaryIP : ''}<br>` +
-      (i.ordersAllowed ? '<span class="g">Orders allowed</span>' : `<span class="r">Orders NOT allowed</span>${i.detectedIP ? '<br><button id="ipSet">Register this IP</button>' : ''}`);
+    $('ipInfo').innerHTML = `<div class="muted">This computer: <b style="color:var(--text)">${i.detectedIP || 'n/a'}</b><br>Registered: ${i.primaryIP || 'none'}${i.secondaryIP ? ', ' + i.secondaryIP : ''}</div>` +
+      (i.ordersAllowed ? '<span class="pill live">Orders allowed</span>' : `<span class="pill stale">Orders NOT allowed</span>${i.detectedIP ? '<br><button id="ipSet" class="b-warn" style="margin-top:6px">Register this IP</button>' : ''}`);
     const b = $('ipSet');
-    if (b) b.onclick = async () => {
+    if (b) b.onclick = () => {
       if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Click again: locked for 7 days'; return; }
-      const r = await post('ip', {ip: i.detectedIP}); $('ipInfo').textContent = r.blocked || r.message;
+      run('ip', async () => { const r = await post('ip', {ip: i.detectedIP}); $('ipInfo').textContent = r.blocked || r.message; }, b);
     };
   } catch (e) { $('ipInfo').textContent = 'IP check failed: restart Streamlit and reload.'; }
 }
-$('ipCheck').onclick = checkIP;
-['dLive', 'dDays', 'dList'].forEach(id => { $(id).open = store(id) !== false; $(id).ontoggle = () => store(id, $(id).open); });
+$('ipCheck').onclick = () => run('ip', checkIP, $('ipCheck'));
+['dLive', 'dDays', 'dList', 'dBook', 'dSL', 'dLLM'].forEach(id => { $(id).open = store(id) ?? id !== 'dLLM'; $(id).ontoggle = () => store(id, $(id).open); });
 $('today').checked = store('today') !== false;
 $('today').onchange = () => { store('today', $('today').checked); drawLive(); if (trades) applyTrades(trades); };
 loadReal(); setInterval(loadReal, 5000); setInterval(preview, 500);
@@ -294,17 +553,24 @@ function checkPosition() {
   const bid = price(h, 'bid_price');
   if (bid <= pos.sl) close('SL'); else if (bid >= pos.target) close('Target');
 }
-$('buy').onclick = () => {
+$('buy').onclick = () => run('paper', async () => {
   const q = data?.quote, sl = +$('slp').value, tg = +$('tgp').value;
   if (!q || !(sl > 0) || !(tg > 0) || (pos && !pos.closed)) return;
   const entry = price(q, 'ask_price');
   pos = {id: Date.now(), name: `${side}_${strike}`, expiry: meta.expiry, entry, sl: +(entry - sl).toFixed(2), target: +(entry + tg).toFixed(2), test: !q.live};
-  $('follow').checked = false; saveTrade(pos);
+  $('follow').checked = false; await saveTrade(pos);
+}, $('buy'));
+$('exit').onclick = () => run('paper', async () => { if (pos && !pos.closed && data.held) await close('manual'); }, $('exit'));
+$('strikes').onclick = e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (+b.dataset.k === strike) { $('follow').checked = false; return; }   // same strike: nothing to load
+  if (!beginSwitch(b)) return;
+  strike = +b.dataset.k; $('follow').checked = false;
 };
-$('exit').onclick = () => { if (pos && !pos.closed && data.held) close('manual'); };
-$('strikes').onclick = e => { const b = e.target.closest('button'); if (b) { strike = +b.dataset.k; $('follow').checked = false; } };
-['CE','PE'].forEach(s => $(s).onclick = () => side = s);
-$('toggles').innerHTML = Object.entries(NAMES).map(([k, n]) => `<label><input type="checkbox" data-k="${k}" ${show[k] ? 'checked' : ''}>${n}</label> `).join('');
+['CE','PE'].forEach(s => $(s).onclick = () => { if (s === side || !beginSwitch($(s))) return; side = s; });
+$('min').onchange = $('strategy').onchange = () => beginSwitch();
+$('toggles').innerHTML = Object.entries(NAMES).map(([k, n]) => `<label class="chip"><input type="checkbox" data-k="${k}" ${show[k] ? 'checked' : ''}><i style="--c:${LEGEND[k]}"></i>${n}</label>`).join('');
 $('toggles').onchange = e => { show[e.target.dataset.k] = e.target.checked; store('show', show); };
 $('make').onclick = () => {
   if (!data) return;

@@ -36,6 +36,30 @@ def last_candle_time(interval: int) -> clock:
     return (datetime(2000, 1, 1, 15, 30) - timedelta(minutes=interval)).time()
 
 
+def cache_age_note(last, interval, now=None) -> str | None:
+    """Plain-words warning when the newest cached candle looks old, else None.
+
+    The Market Portal only reads local CSV files, so it can silently show old data.
+    Holidays are unknown here, hence "may be".
+    """
+    now = pd.Timestamp(now) if now is not None else pd.Timestamp.now(tz=IST)
+    last = pd.Timestamp(last)
+    last = last.tz_localize(IST) if last.tzinfo is None else last.tz_convert(IST)
+    expected = now.date()
+    if now.weekday() >= 5 or now.time() < clock(9, 20):
+        expected -= timedelta(days=1)
+    while expected.weekday() >= 5:
+        expected -= timedelta(days=1)
+    if last.date() < expected:
+        return (f"Cached data may be old: the newest candle is from {last:%a %d %b %Y}, "
+                f"but {expected:%a %d %b} should be available. Click Fetch / update from Dhan.")
+    if (interval != "D" and last.date() == now.date() and clock(9, 20) <= now.time() <= clock(15, 30)
+            and now - last > timedelta(minutes=2 * int(interval) + 2)):
+        return (f"Market is open and the newest cached candle is from {last:%H:%M}. "
+                "The portal does not refresh by itself: click Fetch / update from Dhan.")
+    return None
+
+
 def _empty() -> pd.DataFrame:
     idx = pd.DatetimeIndex([], tz=IST, name="time")
     return pd.DataFrame(columns=COLUMNS, index=idx, dtype="float64")

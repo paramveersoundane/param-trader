@@ -56,6 +56,7 @@ from core.levels import (  # noqa: E402
 from core.market_data import (  # noqa: E402
     DataFetchError,
     align_close,
+    cache_age_note,
     cache_path,
     get_history,
     load_cached,
@@ -845,6 +846,9 @@ with chart_col:
         height=chart_height + 30,
     )
     st.caption(f"Source: local cache ({path.name}). Last candle: {view.index[-1]:%Y-%m-%d %H:%M} IST.")
+    age_note = cache_age_note(view.index[-1], iv)
+    if age_note:
+        st.warning(age_note)
     if vix_source == "daily" and intraday:
         st.caption("India VIX is shown from daily candles because intraday VIX data is unavailable.")
 if chain_col is not None:
