@@ -119,6 +119,14 @@ def _parse_expiry(value: object) -> date | None:
     return None if pd.isna(parsed) else parsed.date()
 
 
+def _fno_segment(underlying: str) -> str:
+    """NSEFNO for NIFTY, BSEFNO for SENSEX (normalised the way the master is compared)."""
+    from config.underlying import PROFILES
+
+    profile = PROFILES.get(str(underlying).strip().upper())
+    return (profile.option_segment if profile else "NSE_FNO").replace("_", "")
+
+
 def _option_rows(
     master: pd.DataFrame, underlying: str
 ) -> tuple[pd.DataFrame, dict[str, object]]:
@@ -174,7 +182,7 @@ def _option_rows(
             api_segments.loc[exchanges.eq(exchange) & segment_codes.eq(code)] = api_name
     matches = (
         instrument_names.str.contains("OPT", regex=False)
-        & _normalized_text(api_segments).eq("NSEFNO")
+        & _normalized_text(api_segments).eq(_fno_segment(underlying))
     )
     underlying_col = _find_column(
         columns,

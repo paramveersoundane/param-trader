@@ -3,7 +3,8 @@ import csv
 import threading
 from datetime import datetime
 
-from analysis.costs import LOT_SIZE, round_trip_charges
+from analysis.costs import round_trip_charges
+from config import underlying
 from core import live_recorder as rec
 
 FIELDS = ["id", "date", "entry_time", "name", "expiry", "entry", "sl", "target", "test",
@@ -40,11 +41,12 @@ def save(trade: dict, now=None) -> list:
             rows.append(row)
         if trade.get("closed") and not row["exit"]:
             entry, out = float(row["entry"]), float(trade["out"])
-            charges = round_trip_charges(entry, out, LOT_SIZE)
+            lot = underlying.ACTIVE.lot_size(row["expiry"])
+            charges = round_trip_charges(entry, out, lot)
             row.update(exit_time=f"{now:%Y-%m-%d %H:%M:%S}", exit=out,
                        reason=str(trade["closed"]), points=round(out - entry, 2),
                        charges_rs=round(charges, 2),
-                       net_rs=round((out - entry) * LOT_SIZE - charges, 2))
+                       net_rs=round((out - entry) * lot - charges, 2))
         path = _path()
         path.parent.mkdir(parents=True, exist_ok=True)
         temp = path.with_suffix(".tmp")

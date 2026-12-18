@@ -1,6 +1,7 @@
-"""Live NIFTY and option chart. Data comes from scripts/record_live.py. No orders."""
+"""Live index and option chart (NIFTY, or SENSEX in the SENSEX copy). Data comes from the recorder."""
 import streamlit as st
 
+from config import underlying
 from core import live_server, live_view
 
 
@@ -9,7 +10,7 @@ def server_url() -> str:
     return live_server.start()
 
 
-st.subheader("Live chart")
+st.subheader(f"Live chart · {underlying.ACTIVE.name}")
 try:
     url = server_url()
 except OSError as exc:

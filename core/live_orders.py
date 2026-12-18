@@ -1,6 +1,6 @@
-"""REAL Dhan Super Orders: one lot, NIFTY option BUY, limit entry. Fails closed.
+"""REAL Dhan Super Orders: one lot, index option BUY (NIFTY, or SENSEX on BSE), limit entry. Fails closed.
 
-Off unless .env has LIVE_ORDERS=1. Every order needs a click and a confirmation.
+Off unless .env has LIVE_ORDERS=1 (LIVE_ORDERS_SENSEX=1 for the SENSEX app). Every order needs a click and a confirmation.
 No automatic retries.
 """
 import csv
@@ -9,7 +9,7 @@ import threading
 from datetime import date, datetime
 
 from analysis.costs import day_pnl, round_trip_charges
-from config import settings  # noqa: F401 - loads .env
+from config import settings, underlying  # noqa: F401 - settings loads .env
 from core import live_recorder as rec
 from core import live_view
 from core.client import get_client, is_ok
@@ -26,7 +26,7 @@ class Blocked(RuntimeError):
 
 
 def enabled() -> bool:
-    return os.getenv("LIVE_ORDERS", "").strip() == "1"
+    return os.getenv(underlying.ACTIVE.orders_env, "").strip() == "1"
 
 
 def _path():
@@ -59,13 +59,14 @@ def contract(name: str, expiry: str):
     if master is None:
         raise Blocked("Fetch the instrument list in the Market Portal first.")
     side, strike = name.split("_")
-    item = resolve_option_contract(master, date.fromisoformat(expiry), int(strike), side)
+    item = resolve_option_contract(master, date.fromisoformat(expiry), int(strike), side,
+                                   underlying.ACTIVE.name)
     columns = _column_map(master)  # names differ in case between Dhan's list formats
     ids = _find_column(columns, "SEM_SMST_SECURITY_ID", "SECURITY_ID", "securityId")
     lots = _find_column(columns, "SEM_LOT_UNITS", "LOT_SIZE", "lotSize")
     if ids is None or lots is None:
         raise Blocked(f"Lot size not found. Columns: {', '.join(map(str, master.columns))[:200]}")
-    rows, _ = _option_rows(master, "NIFTY")  # NSE F&O only: ids repeat across segments
+    rows, _ = _option_rows(master, underlying.ACTIVE.name)  # one exchange only: ids repeat across segments
     match = rows[rows[ids].astype(str).str.replace(r"\.0$", "", regex=True) == str(item.security_id)]
     sizes = {int(float(x)) for x in match[lots].dropna()}
     if len(sizes) != 1 or min(sizes) <= 0:
@@ -83,7 +84,7 @@ def account(client) -> dict:
     orders = _data(client.get_super_order_list(), "super orders")
     positions = _data(client.get_positions(), "positions")
     fills = _data(client.get_trade_book(), "the trade book")
-    closed, charges = day_pnl(fills, lambda sid: _name_of(sid) or f"NIFTY option {sid}")
+    closed, charges = day_pnl(fills, lambda sid: _name_of(sid) or f"{underlying.ACTIVE.name} option {sid}")
     return {
         "closed": closed, "charges": charges,
         "orders": orders,
@@ -99,14 +100,16 @@ def place(body: dict, client=None, now=None) -> dict:
     now = now or datetime.now(rec.IST)
     with _lock:
         if not enabled():
-            raise Blocked("Live orders are off. Add LIVE_ORDERS=1 to .env and restart.")
+            raise Blocked(f"Live orders are off. Add {underlying.ACTIVE.orders_env}=1 to .env and restart.")
         if now.weekday() > 4 or not "09:20" <= f"{now:%H:%M}" < "15:00":
             raise Blocked("Real orders are allowed only 09:20 to 15:00 on weekdays.")
         name, expiry = str(body["name"]), str(body["expiry"])
         limit = round(round(float(body["limit"]) / 0.05) * 0.05, 2)
         sl, target, trail = (float(body[k]) for k in ("sl", "target", "trail"))
-        if not (1 <= sl <= 30 and 1 <= target <= 100 and 0 <= trail <= 30 and sl < limit):
-            raise Blocked("Use SL 1-30, target 1-100 and trail 0-30 points.")
+        max_sl, max_target, max_trail = underlying.ACTIVE.order_caps
+        if not (1 <= sl <= max_sl and 1 <= target <= max_target and 0 <= trail <= max_trail
+                and sl < limit):
+            raise Blocked(f"Use SL 1-{max_sl}, target 1-{max_target} and trail 0-{max_trail} points.")
         quote = live_view.quote(name, expiry, live_view._book(), now)
         if not quote or not quote.get("live"):
             raise Blocked("No live price. Is the recorder running?")
@@ -141,10 +144,10 @@ def place(body: dict, client=None, now=None) -> dict:
         try:
             _write(rows + [row])  # recorded before sending, so it counts even if the reply is lost
         except PermissionError as exc:
-            raise Blocked("Cannot write data/live_orders.csv. Close it in Excel.") from exc
+            raise Blocked(f"Cannot write {_path()}. Close it in Excel.") from exc
         try:
             reply = client.place_super_order(
-                security_id=str(item.security_id), exchange_segment="NSE_FNO",
+                security_id=str(item.security_id), exchange_segment=underlying.ACTIVE.option_segment,
                 transaction_type="BUY", quantity=quantity, order_type="LIMIT",
                 product_type="INTRADAY", price=limit, targetPrice=row["target"],
                 stopLossPrice=row["sl"], trailingJump=trail, tag=f"pt{row['id']}"[:25])
@@ -226,7 +229,7 @@ def _name_of(security_id: str) -> str:
         try:
             from core.instrument_master import (_column_map, _find_column, _option_rows,
                                                 load_security_master)
-            rows, meta = _option_rows(load_security_master(), "NIFTY")
+            rows, meta = _option_rows(load_security_master(), underlying.ACTIVE.name)
             columns = meta["columns"]
             ids = _find_column(columns, "SEM_SMST_SECURITY_ID", "SECURITY_ID", "securityId")
             side = _find_column(columns, "SEM_OPTION_TYPE", "OPTION_TYPE")

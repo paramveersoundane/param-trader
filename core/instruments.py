@@ -16,7 +16,10 @@ class Instrument:
 # Nifty 50 index: security id 13 on the index segment (as in Dhan's own examples).
 NIFTY = Instrument("NIFTY", "13", "IDX_I", "INDEX")
 
-INSTRUMENTS = {"nifty": NIFTY}
+# BSE SENSEX index: security id 51 on the index segment (Dhan documentation).
+SENSEX = Instrument("SENSEX", "51", "IDX_I", "INDEX")
+
+INSTRUMENTS = {"nifty": NIFTY, "sensex": SENSEX}
 
 # India VIX is resolved from Dhan's fetched instrument master; its security ID is never guessed.
 VIX: Instrument | None = None
@@ -107,6 +110,12 @@ def register_india_vix(instrument: Instrument) -> None:
         raise ValueError("India VIX instrument must use the name INDIA_VIX.")
     VIX = instrument
     INSTRUMENTS["india_vix"] = instrument
+
+def active_index() -> Instrument:
+    """The index of the running copy of the app (NIFTY, or SENSEX from run_sensex.bat)."""
+    from config import underlying
+    return INSTRUMENTS[underlying.ACTIVE.name.lower()]
+
 
 def get(name: str) -> Instrument:
     try:

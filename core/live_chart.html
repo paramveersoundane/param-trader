@@ -179,17 +179,17 @@ details.side-d[open]>summary h3{color:var(--text)}
   <div id="charts">
     <div class="panel"><div class="ph"><h3 id="title">Option</h3><span class="pill sync" id="syncBadge" hidden>X-axis synced</span></div><div id="option"></div></div>
     <div class="panel" id="rsiBox"><div class="ph"><h3>Option RSI 14</h3></div><div id="rsi"></div></div>
-    <div class="panel"><div class="ph"><h3>NIFTY</h3></div><div id="nifty"></div></div>
+    <div class="panel"><div class="ph"><h3 id="spotTitle">NIFTY</h3></div><div id="nifty"></div></div>
   </div>
   <div id="side2">
     <div class="box"><h3>Paper order (no real orders)</h3>
-      <div class="row"><span class="lbl">SL</span><input type="number" id="slp" value="10" min="0.05" step="0.5"><span class="lbl">Target</span><input type="number" id="tgp" value="15" min="0.05" step="0.5"></div>
+      <div class="row"><span class="lbl">SL</span><input type="number" id="slp" value="10" min="0.05" step="0.05"><span class="lbl">Target</span><input type="number" id="tgp" value="15" min="0.05" step="0.05"></div>
       <div class="row"><button id="buy" class="b-buy">Paper BUY</button><button id="exit" class="b-exit">Exit</button></div><div id="pos" class="muted"></div></div>
     <details class="box side-d" id="dBook"><summary><h3>Depth</h3></summary><div id="book"></div></details>
     <div class="box real"><h3>REAL order · 1 lot</h3><div id="realState">Checking…</div>
       <div class="what"><b id="what"></b></div>
       <div class="row"><span class="lbl">Limit</span><input type="number" id="rl" step="0.05"><button id="ask">Use ask</button></div>
-      <div class="row"><span class="lbl">SL</span><input type="number" id="rsl" value="10"><span class="lbl">Tgt</span><input type="number" id="rtg" value="15"></div>
+      <div class="row"><span class="lbl">SL</span><input type="number" id="rsl" value="10" step="0.05"><span class="lbl">Tgt</span><input type="number" id="rtg" value="15" step="0.05"></div>
       <div class="row"><span class="lbl">Trail</span><input type="number" id="trail" value="0" min="0"></div>
       <div id="preview"></div>
       <div class="row"><button id="realBuy" class="b-danger b-wide" disabled>Place REAL order</button></div>
@@ -207,7 +207,7 @@ details.side-d[open]>summary h3{color:var(--text)}
 </div>
 <div class="row"><label class="chip" style="color:var(--text)"><input type="checkbox" id="today" checked><i style="--c:var(--blue)"></i>Today's trades only</label></div>
 <details class="box" id="dLive"><summary><b>Live trades (Dhan)</b></summary><div id="liveList" class="scroll"></div></details>
-<details class="box" id="dDays"><summary><b>Paper trades by day</b> <span>(1 lot of 65, after charges; test fills excluded)</span></summary><div id="days"></div></details>
+<details class="box" id="dDays"><summary><b>Paper trades by day</b> <span>(1 lot of <span id="lotTxt">65</span>, after charges; test fills excluded)</span></summary><div id="days"></div></details>
 <details class="box" id="dList"><summary><b>All paper trades</b></summary><div class="row"><button id="csv">Download CSV</button></div><div id="list" class="scroll"></div></details>
 <script>
 const $ = id => document.getElementById(id);
@@ -332,8 +332,25 @@ function priceLines(pane, list) {
 }
 const params = () => new URLSearchParams({side, strike, min: $('min').value, strategy: $('strategy').value, expiry: meta.expiry, held: pos ? pos.name : ''});
 
+// The running copy of the app is for one index (NIFTY, or SENSEX from run_sensex.bat); the server says which.
+let U = {name: 'NIFTY', lot: 65, step: 50, defaults: {sl: 10, tgt: 15, trail: 0}}, appliedKey = '';
+function applyUnderlying() {
+  if (!meta?.underlying) return;
+  U = meta.underlying;
+  document.title = `Live chart · ${U.name}`;
+  $('spotTitle').textContent = U.name;
+  $('lotTxt').textContent = U.lot;
+  const key = `${U.name}:${U.lot}`;                  // defaults are set once, and again only if the lot size changes
+  if (key !== appliedKey) {
+    appliedKey = key;
+    $('slp').value = $('rsl').value = U.defaults.sl;
+    $('tgp').value = $('rtg').value = U.defaults.tgt;
+    $('trail').value = U.defaults.trail;
+  }
+}
 async function loadMeta() {
   meta = await (await fetch('meta')).json();
+  applyUnderlying();
   const keep = $('strategy').value;
   $('strategy').innerHTML = '<option value="">No signals</option>' + meta.strategies.map(n => `<option>${n}</option>`).join('');
   $('strategy').value = keep;
@@ -408,7 +425,7 @@ $('slbox').onclick = e => { const v = e.target.dataset?.sl; if (!v) return; e.pr
 function render() {
   signalText(); slGuide();
   const v = data.vix, q = data.quote || {};
-  $('head').innerHTML = `<div class="stat"><small>NIFTY</small><b>${data.spot?.toFixed(2)}</b>${niftyChange()}</div>` +
+  $('head').innerHTML = `<div class="stat"><small>${U.name}</small><b>${data.spot?.toFixed(2)}</b>${niftyChange()}</div>` +
     `<div class="stat"><small>India VIX</small><b>${v ? v.last.toFixed(2) : 'n/a'}</b>${v ? `<span class="${v.change >= 0 ? 'r' : 'g'}">${v.change >= 0 ? '+' : ''}${v.change.toFixed(2)}</span>` : ''}</div>` +
     `<div class="stat"><small>Expiry</small><b>${meta.expiry}</b></div>`;
   const switching = working === 'switch';
@@ -468,7 +485,7 @@ function preview() {
   if (ok && !typed && document.activeElement !== $('rl')) $('rl').value = (+q.levels[0].ask_price).toFixed(2);
   const limit = +$('rl').value, sl = +$('rsl').value, tg = +$('rtg').value;
   $('what').textContent = `BUY ${strike} ${side} · ${meta?.expiry || ''}`;
-  $('preview').innerHTML = ok && limit ? `Stop <span class="r">${(limit - sl).toFixed(2)}</span> · Target <span class="g">${(limit + tg).toFixed(2)}</span> · Trail ${+$('trail').value || 'off'}<br>Planned loss ≈ Rs ${(sl * 65).toFixed(0)} + charges` : 'Waiting for a live price.';
+  $('preview').innerHTML = ok && limit ? `Stop <span class="r">${(limit - sl).toFixed(2)}</span> · Target <span class="g">${(limit + tg).toFixed(2)}</span> · Trail ${+$('trail').value || 'off'}<br>Planned loss ≈ Rs ${(sl * U.lot).toFixed(0)} + charges` : 'Waiting for a live price.';
   $('realBuy').disabled = !!working || !real.enabled || !!real.error || !ok;
   const w = +$('wl').value;
   $('wPreview').innerHTML = w ? `Stop <span class="r">${(w - sl).toFixed(2)}</span> · Target <span class="g">${(w + tg).toFixed(2)}</span> (SL, Tgt, Trail from above)` : 'Fills only if the price falls to this.';
@@ -616,12 +633,12 @@ $('toggles').onchange = e => { show[e.target.dataset.k] = e.target.checked; stor
 $('make').onclick = () => {
   if (!data) return;
   const q = data.quote || {}, t = $('prompt');
-  t.value = `You are reviewing a NIFTY weekly option buy setup. Use only the data below. Say what is missing, argue both for and against, and answer "no trade" if the evidence is weak.
+  t.value = `You are reviewing a ${U.name} weekly option buy setup. Use only the data below. Say what is missing, argue both for and against, and answer "no trade" if the evidence is weak.
 
 Time: ${new Date().toLocaleString('en-IN', {timeZone: 'Asia/Kolkata'})} IST. Data is ${q.live ? 'live' : 'NOT live'}.
-NIFTY ${data.spot}; India VIX ${data.vix ? data.vix.last : 'n/a'} (change since open ${data.vix ? data.vix.change.toFixed(2) : 'n/a'}).
+${U.name} ${data.spot}; India VIX ${data.vix ? data.vix.last : 'n/a'} (change since open ${data.vix ? data.vix.change.toFixed(2) : 'n/a'}).
 Contract: ${strike} ${side}, expiry ${meta.expiry}, last ${q.ltp}.
-NIFTY pivots: ${JSON.stringify(data.nifty.levels)}
+${U.name} pivots: ${JSON.stringify(data.nifty.levels)}
 Five strikes around ATM (last price): ${JSON.stringify(data.chain)}
 Depth: ${q.levels ? JSON.stringify({levels: q.levels, total_buy: q.total_buy, total_sell: q.total_sell, oi: q.oi}) : 'not available'}
 Plan: stop ${$('slp').value} points, target ${$('tgp').value} points, buying only. Costs and slippage are not included.

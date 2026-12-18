@@ -7,11 +7,21 @@ import pandas as pd
 from analysis.backtest import aggregate_intraday
 from analysis.indicators import (atr, bollinger_bands, ema, previous_day_pivots, rsi,
                                  supertrend, vwap)
+from config import underlying
 from core import live_recorder as rec
 from strategies.contracts import StrategyContext
 from strategies.registry import available_strategies, load_strategy
 
 IST = rec.IST
+
+
+def _u():
+    return underlying.ACTIVE
+
+
+def _strategies() -> list:
+    return available_strategies() if _u().strategies else []  # the bundled ones are NIFTY-tuned
+
 IST_SHIFT = 19800  # Lightweight Charts draws UTC, so shift to show IST clock time.
 _signals = {}
 
@@ -29,14 +39,15 @@ def contracts() -> dict:
     if live and live.exists():
         names |= {n for n in json.loads(rec.read_shared(live.read_text)) if n.startswith("CE_")}
     strikes = sorted(int(n[3:]) for n in names)
-    spot = series("NIFTY")
-    atm = int(round(spot["close"].iloc[-1] / 50) * 50) if len(spot) else None
+    step = _u().strike_step
+    spot = series(_u().name)
+    atm = int(round(spot["close"].iloc[-1] / step) * step) if len(spot) else None
     expiry = ""
     if strikes and atm:
         near = min(strikes, key=lambda k: abs(k - atm))
         expiry = str(series(f"CE_{near}")["expiry"].iloc[-1])
     return {"strikes": strikes, "expiry": expiry, "atm": atm,
-            "strategies": available_strategies()}
+            "strategies": _strategies(), "underlying": _u().info(expiry)}
 
 
 def series(name: str, expiry: str = "") -> pd.DataFrame:
@@ -59,7 +70,7 @@ def series(name: str, expiry: str = "") -> pd.DataFrame:
 
 
 def backfill(days: int = 7) -> dict:
-    """User-triggered REST fetch: NIFTY, VIX and CE/PE for five strikes around ATM."""
+    """User-triggered REST fetch: the index, VIX and CE/PE for five strikes around ATM."""
     from core import instruments
     from core.instrument_master import (load_security_master, option_expiries,
                                         resolve_option_contract, restore_india_vix)
@@ -83,17 +94,19 @@ def backfill(days: int = 7) -> dict:
             ).to_csv(folder / f"{name}.csv", index_label="time")
         return bars
 
-    spot = save("NIFTY", instruments.NIFTY)
+    spot = save(_u().name, instruments.active_index())
     if spot.empty:
-        raise RuntimeError("Dhan returned no NIFTY candles.")
+        raise RuntimeError(f"Dhan returned no {_u().name} candles.")
     vix = restore_india_vix()
     if vix:
         save("VIX", vix)
-    atm = int(round(spot["close"].iloc[-1] / 50) * 50)
-    expiry = min(e for e in option_expiries(master) if e >= today)
-    for strike in range(atm - 100, atm + 101, 50):
+    step = _u().strike_step
+    atm = int(round(spot["close"].iloc[-1] / step) * step)
+    expiry = min(e for e in option_expiries(master, _u().name) if e >= today)
+    for strike in range(atm - 2 * step, atm + 2 * step + 1, step):
         for side in ("CE", "PE"):
-            save(f"{side}_{strike}", resolve_option_contract(master, expiry, strike, side),
+            save(f"{side}_{strike}",
+                 resolve_option_contract(master, expiry, strike, side, _u().name),
                  strike, expiry.isoformat())
     return counts
 
@@ -174,7 +187,7 @@ def _recent(spot, option, vix) -> str:
         return ""
     table = _indicators(aggregate_intraday(option[["open", "high", "low", "close", "volume"]], 3))
     table = table[["open", "high", "low", "close", "volume", "ema9", "ema20", "vwap", "st", "rsi"]]
-    for label, frame in (("nifty", spot), ("vix", vix)):
+    for label, frame in ((_u().name.lower(), spot), ("vix", vix)):
         if len(frame):
             closes = frame.close.resample("3min", origin="start_day", offset="15min").last()
             table = table.join(closes.rename(label))
@@ -187,13 +200,14 @@ def payload(side: str, strike: int, expiry: str, minutes: int, strategy: str,
             now=None, held: str = "") -> dict:
     now = now or datetime.now(IST)
     name = f"{side}_{strike}"
-    spot, vix = series("NIFTY"), series("VIX")
+    spot, vix = series(_u().name), series("VIX")
     calls, puts = series(f"CE_{strike}", expiry), series(f"PE_{strike}", expiry)
     option = calls if side == "CE" else puts
     book = _book()
-    atm = int(round(spot.close.iloc[-1] / 50) * 50) if len(spot) else strike
+    step = _u().strike_step
+    atm = int(round(spot.close.iloc[-1] / step) * step) if len(spot) else strike
     chain = []
-    for k in range(atm - 100, atm + 101, 50):
+    for k in range(atm - 2 * step, atm + 2 * step + 1, step):
         pair = {s: quote(f"{s}_{k}", expiry, book, now) for s in ("CE", "PE")}
         chain.append({"strike": k, **{s: q["ltp"] if q else None for s, q in pair.items()}})
     today_vix = vix[vix.index.date == vix.index[-1].date()] if len(vix) else vix
@@ -207,7 +221,7 @@ def payload(side: str, strike: int, expiry: str, minutes: int, strategy: str,
            "quote": quote(name, expiry, book, now),
            "held": quote(held, expiry, book, now) if held else None,
            "partial": int(option.partial.sum()) if len(option) else 0}
-    if strategy in available_strategies():
+    if strategy in _strategies():
         try:
             for start in signal_times(strategy, spot, calls, puts, side, now):
                 out["markers"].append(_candle_time(start + timedelta(minutes=2 if minutes == 1 else 0)))

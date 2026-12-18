@@ -6,10 +6,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from config import settings
+from config import settings, underlying
 from core import live_orders, live_view, paper_trades, recorder_control
 
-PORT = 8765
+PORT = underlying.ACTIVE.port
 TOKEN = secrets.token_hex(16)  # only our own page can read it
 PAGE = Path(__file__).with_name("live_chart.html")
 

@@ -6,9 +6,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import streamlit as st
 
+from config import underlying
+
 popout = st.query_params.get("popout", "false").lower() in {"1", "true", "yes"}
 st.set_page_config(
-    page_title="param-trader",
+    page_title=f"param-trader · {underlying.ACTIVE.name}",
     layout="wide",
     initial_sidebar_state="collapsed" if popout else "expanded",
 )

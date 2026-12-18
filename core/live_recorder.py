@@ -8,10 +8,10 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from config import settings
+from config import settings, underlying
 
 IST = ZoneInfo("Asia/Kolkata")
-LIVE_DIR = settings.DATA_DIR / "live"
+LIVE_DIR = underlying.ACTIVE.live_dir
 DEPTH_FIELDS = ["time", "name", "expiry", "ltp", "atp", "oi", "total_buy", "total_sell",
                 "bid", "ask", "bid_qty5", "ask_qty5"]
 FIELDS = ["time", "open", "high", "low", "close", "volume", "strike", "expiry", "partial"]
@@ -180,8 +180,9 @@ def load_day(folder: Path, name: str, forming: bool = False) -> pd.DataFrame:
 
 def rolling_atm(folder: Path, side: str) -> pd.DataFrame:
     """ATM series in the same columns as the rolling-option cache, for backtests."""
-    spot = load_day(folder, "NIFTY")["close"]
-    atm = ((spot / 50 + 0.5) // 1) * 50
+    spot = load_day(folder, underlying.ACTIVE.name)["close"]
+    step = underlying.ACTIVE.strike_step
+    atm = ((spot / step + 0.5) // 1) * step
     parts = []
     for strike in atm.unique():
         option = load_day(folder, f"{side}_{strike:g}")

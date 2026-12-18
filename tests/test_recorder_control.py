@@ -128,3 +128,77 @@ def test_server_recorder_endpoints(monkeypatch):
     assert _post(url + "recorder", {"action": "start"}, token=False) == 403     # no token, nothing starts
     assert _post(url + "recorder", {"action": "nope"}) == 400
     assert calls == ["start"]
+
+
+def test_second_recorder_is_refused_while_one_is_alive(tmp_path, monkeypatch):
+    first = rc.Heartbeat(tmp_path)
+    first.beat()
+    monkeypatch.setattr(rc.os, "getpid", lambda: first_pid + 1)   # pretend to be another process
+    first_pid = json.loads((tmp_path / "recorder_status.json").read_text())["pid"]
+    with pytest.raises(rc.AlreadyRunning, match="Stop recording"):
+        rc.Heartbeat(tmp_path)
+
+
+def _load_script():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("record_live_script", rc.SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_recorder_retries_after_http_429_and_then_reconnects(tmp_path, monkeypatch, capsys):
+    from datetime import datetime
+    from core import live_recorder
+    script = _load_script()
+    opened, errors = [], []
+
+    class FakeThread:
+        def __init__(self, alive): self.alive = alive
+        def is_alive(self): return self.alive
+
+    class FakeFeed:
+        IDX, NSE_FNO, Ticker, Full = 0, 2, 15, 21
+
+        def __init__(self, ctx, instruments, version, on_message=None, on_error=None):
+            opened.append(instruments)
+            self.fail = len(opened) <= 2
+            self.on_error = on_error
+        def start(self):
+            if self.fail:
+                self.on_error(self, RuntimeError("server rejected WebSocket connection: HTTP 429"))
+            return FakeThread(alive=not self.fail)
+        def close_connection(self): opened.append("closed")
+
+    class Fixed(datetime):
+        @classmethod
+        def now(cls, tz=None): return datetime(2026, 12, 16, 10, 0, tzinfo=tz)
+
+    monkeypatch.setattr(rc, "LIVE_DIR", tmp_path)
+    monkeypatch.setattr(live_recorder, "LIVE_DIR", tmp_path)
+    monkeypatch.setattr(script, "MarketFeed", FakeFeed)
+    monkeypatch.setattr(script, "DhanContext", lambda *a: None)
+    monkeypatch.setattr(script, "datetime", Fixed)
+    monkeypatch.setattr(script.settings, "require_credentials", lambda: None)
+    monkeypatch.setattr(script, "load_security_master", lambda: object())
+    monkeypatch.setattr(script, "option_expiries", lambda master, name=None: [Fixed.now(live_recorder.IST).date()])
+    monkeypatch.setattr(script, "restore_india_vix", lambda: None)
+    monkeypatch.setattr(script, "RETRY_STEP", 0)
+    monkeypatch.setattr(script, "RETRY_MAX", 0)
+    seen = []
+    real_sleep = time.sleep
+
+    def fake_sleep(seconds):
+        real_sleep(0.01)
+        details = rc.status(tmp_path)
+        seen.append(details["detail"])
+        if len(opened) >= 3 and "Retrying" not in details["detail"] and (tmp_path / "recorder.stop").exists() is False:
+            (tmp_path / "recorder.stop").write_text("x")      # stop once the third feed is up
+
+    monkeypatch.setattr(script.time, "sleep", fake_sleep)
+    script.main()
+    feeds = [o for o in opened if o != "closed"]
+    assert len(feeds) == 3 and opened[-1] == "closed"           # two refusals, then a working feed, closed on exit
+    printed = capsys.readouterr().out
+    assert "HTTP 429, Dhan says too many connections" in printed and "attempt 2" in printed
+    assert rc.status(tmp_path)["detail"] == "Stopped from the chart. Candles saved."

@@ -15,11 +15,11 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from config import settings
+from config import settings, underlying
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "record_live.py"
-LIVE_DIR = settings.DATA_DIR / "live"
+LIVE_DIR = underlying.ACTIVE.live_dir
 FRESH_SECONDS = 15        # a heartbeat older than this means the recorder is not running
 CLOSE = "15:31"           # same cut-off as scripts/record_live.py
 
@@ -29,6 +29,10 @@ _child: subprocess.Popen | None = None
 
 class Blocked(Exception):
     """A start or stop request that was refused; the text is shown on the page."""
+
+
+class AlreadyRunning(Exception):
+    """Another recorder process is alive; two would write the same files and double the feed."""
 
 
 def _paths(live_dir: Path | None = None) -> tuple[Path, Path, Path]:
@@ -47,11 +51,17 @@ class Heartbeat:
 
     def __init__(self, live_dir: Path | None = None):
         self.status_file, self.stop_file, _ = _paths(live_dir)
+        other = status(live_dir)
+        if other["running"] and other.get("pid") != os.getpid():
+            raise AlreadyRunning(
+                f"Another recorder is already running (process {other.get('pid')}). "
+                "Use Stop recording in the live chart first.")
         self.started = time.time()
         self.detail = "starting"
         self.ticks = 0
         self.stop_file.parent.mkdir(parents=True, exist_ok=True)
         self.stop_file.unlink(missing_ok=True)   # a stop request from an earlier run is stale
+        self.beat()                              # claim the slot at once so a second start is refused
 
     def beat(self, running: bool = True, detail: str | None = None) -> None:
         if detail is not None:
