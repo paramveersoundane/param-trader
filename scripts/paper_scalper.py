@@ -1,4 +1,5 @@
-"""NIFTY opening-range + VWAP pullback scalper, 09:15 to 11:30 IST. Paper trades by default.
+"""NIFTY opening-range + VWAP pullback scalper on 1-MINUTE candles, 09:15 to 11:30 IST.
+Paper trades by default. Set TIMEFRAME_MIN = 5 below to go back to 5-minute candles.
 
     python scripts/paper_scalper.py --check   # test token, data and contracts; trades nothing
     python scripts/paper_scalper.py           # run the morning session
@@ -28,6 +29,8 @@ from core.market_data import fetch_intraday
 # ---------------------------------------------------------------- settings
 DRY_RUN = True              # False sends REAL orders through core/live_orders.py
 
+TIMEFRAME_MIN = 1           # candle size in minutes: 1 or 5
+OR_MINUTES = 15             # opening range 09:15-09:30, whatever the candle size
 QTY = 65                    # 1 lot
 STOP_POINTS = 10.0
 TARGET_POINTS = 15.0
@@ -44,8 +47,10 @@ OR_LOCK = clock(9, 30, 2)
 ENTRY_FROM, ENTRY_TO = clock(9, 30, 5), clock(11, 15)
 SQUARE_OFF, SHUTDOWN = clock(11, 28), clock(11, 30)
 QUOTE_EVERY = 2.0
-CANDLE = timedelta(minutes=5)
-SIGNAL_MAX_AGE = 60         # seconds after candle close; an older signal is not traded
+CANDLE = timedelta(minutes=TIMEFRAME_MIN)
+SIGNAL_MAX_AGE = 20 if TIMEFRAME_MIN == 1 else 60   # seconds after candle close; older = not traded
+RETRY_EVERY = 2             # seconds between tries while the finished candle is not there yet
+HISTORY_DAYS = 3 if TIMEFRAME_MIN == 1 else 7        # earlier days fetched so EMA 20 is warm
 LOG_FIELDS = ["time", "event", "symbol", "price", "stop", "target", "spot", "points",
               "charges_rs", "net_rs", "net_bidask_rs", "details"]
 
@@ -83,7 +88,7 @@ class Log:
 
 # ---------------------------------------------------------------- strategy
 class OrbEngine:
-    """Feed closed 5-minute bars in order. Returns 'CE' or 'PE' on an entry signal.
+    """Feed closed bars (TIMEFRAME_MIN minutes each) in order. Returns 'CE' or 'PE' on an entry signal.
 
     A bar is a dict: open, high, low, close, ema7, ema20, fut_close, vwap.
     Sequence: breakout candle -> pullback candle -> the very next candle confirms.
@@ -189,10 +194,10 @@ class Market:
         self.future = find_future(self.master, today)
 
     def candles(self, which: str):
-        """5-minute candles, several days back so EMA 20 is warm at 09:30."""
+        """Candles of the chosen size, a few days back so EMA 20 is warm at 09:30."""
         inst = instruments.NIFTY if which == "spot" else self.future
         today = datetime.now(IST).date()
-        return fetch_intraday(inst, 5, today - timedelta(days=7), today)
+        return fetch_intraday(inst, TIMEFRAME_MIN, today - timedelta(days=HISTORY_DAYS), today)
 
     def option(self, strike: int, side: str):
         return im.resolve_option_contract(self.master, self.expiry, strike, side, "NIFTY")
@@ -264,7 +269,7 @@ class Session:
         self.trades, self.losses, self.position, self.halted = restore(log.rows())
         self.engine = None
         self.done = None        # start time of the last bar given to the engine
-        self.boundary = None    # last 5-minute boundary fully handled
+        self.boundary = None    # last candle boundary fully handled
         self.retry_at = None
         self.last_quote = None
 
@@ -308,18 +313,19 @@ class Session:
 
     # ---- candles and entries ----
     def poll_candles(self, now):
-        boundary = now.replace(minute=now.minute // 5 * 5, second=0, microsecond=0)
+        boundary = now.replace(minute=now.minute // TIMEFRAME_MIN * TIMEFRAME_MIN, second=0,
+                               microsecond=0)
         if (now.time() < OR_LOCK or boundary == self.boundary
                 or now < boundary + timedelta(seconds=2)
                 or (self.retry_at and now < self.retry_at)):
             return
-        self.retry_at = now + timedelta(seconds=3)
+        self.retry_at = now + timedelta(seconds=RETRY_EVERY)
         bars = build_bars(self.market.candles("spot"), self.market.candles("future"), now)
         complete = bool(bars) and bars[-1]["start"] >= boundary - CANDLE
 
         if self.engine is None:
             first = [b for b in bars if b["start"].time() < clock(9, 30)]
-            if len(first) == 3:
+            if len(first) == OR_MINUTES // TIMEFRAME_MIN:
                 high, low = max(b["high"] for b in first), min(b["low"] for b in first)
                 self.engine = OrbEngine(high, low, self.log)
                 self.log("ORB_LOCKED", f"OR_High={high} OR_Low={low}")

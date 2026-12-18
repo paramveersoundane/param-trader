@@ -9,11 +9,12 @@ Same entry rules, limits and charges as paper_scalper.py. Output: data/replay/<d
 (same columns as the live log) and data/replay/summary.csv. Places no orders.
 
 How it differs from the live run (read these before trusting the numbers):
-* The recorder keeps only 1-minute candles. Entry is the OPEN of the 1-minute option candle
+* The recorder keeps only 1-minute candles, which is what the 1-minute strategy uses.
+  Entry is the OPEN of the 1-minute option candle
   in which the signal fires; stops and targets are checked against each minute's low and high.
   If one minute touches both the stop and the target, the STOP is taken (pessimistic).
 * The recorder does not record NIFTY futures. --vwap dhan (default) downloads that day's
-  5-minute futures from Dhan for a true VWAP; if that is not possible (contract expired and
+  futures candles from Dhan for a true VWAP; if that is not possible (contract expired and
   gone from the instrument list, or no token) it falls back to the running average price of
   the index, which is NOT a true VWAP, and says so for that day.
 * Spread is read from depth_log.csv (every 5 s). Without a row, the spread is not checked.
@@ -38,18 +39,18 @@ from core import live_recorder as rec
 from core.market_data import load_cached
 
 OUT = settings.DATA_DIR / "replay"
-CANDLE, MINUTE = ps.CANDLE, timedelta(minutes=1)
+MINUTE = timedelta(minutes=1)
 
 
 def index_bars(folder: Path, history: pd.DataFrame | None, future=None) -> tuple[list, str]:
-    """Closed 5-minute bars of one recorded day with EMA and VWAP, and the VWAP source used."""
+    """Closed bars (ps.TIMEFRAME_MIN minutes) of one recorded day with EMA and VWAP, and the VWAP source used."""
     day = rec.load_day(folder, "NIFTY")
     if day.empty:
         return [], "no NIFTY data"
     ohlcv = ["open", "high", "low", "close", "volume"]
-    five = aggregate_intraday(day[ohlcv], 5).dropna(subset=["open"])
+    five = aggregate_intraday(day[ohlcv], ps.TIMEFRAME_MIN).dropna(subset=["open"])
     # Drop the unfinished tail (today, mid-session) and bars the recorder barely saw.
-    five = five[five.index + CANDLE <= day.index[-1] + MINUTE]
+    five = five[five.index + ps.CANDLE <= day.index[-1] + MINUTE]
     closes = five["close"]
     if history is not None and len(history):
         closes = pd.concat([history["close"], closes])
@@ -62,7 +63,10 @@ def index_bars(folder: Path, history: pd.DataFrame | None, future=None) -> tuple
     else:
         table = table.assign(fut_close=table["close"], vwap=session_anchor(five))
         source = "index running average (NOT a true VWAP)"
+    before = len(table)
     table = table.dropna()
+    if len(table) < before:   # e.g. the futures download had no candles for those minutes
+        source += f"; {before - len(table)} of {before} bars dropped: no futures data for them"
     return [{"start": t.to_pydatetime(), **r} for t, r in table.to_dict("index").items()], source
 
 
@@ -119,7 +123,7 @@ def replay_day(folder: Path, history=None, future=None, out: Path | None = None)
     summary = dict(date=day, trades=0, wins=0, points=0.0, charges_rs=0.0, net_rs=0.0,
                    net_bidask_rs=0.0, vwap=source, note="")
     first = [b for b in bars if b["start"].time() < clock(9, 30)]
-    if len(first) < 3:
+    if len(first) < ps.OR_MINUTES // ps.TIMEFRAME_MIN:
         summary["note"] = "opening range incomplete"
         return summary
     high, low = max(b["high"] for b in first), min(b["low"] for b in first)
@@ -129,7 +133,7 @@ def replay_day(folder: Path, history=None, future=None, out: Path | None = None)
     trades, losses, busy_until = 0, 0, None
 
     for bar in (b for b in bars if b["start"].time() >= clock(9, 30)):
-        moment = bar["start"] + CANDLE + timedelta(seconds=2)
+        moment = bar["start"] + ps.CANDLE + timedelta(seconds=2)
         clock_now[0] = moment
         side = engine.on_bar(bar)
         if not side:
@@ -183,12 +187,13 @@ def replay_day(folder: Path, history=None, future=None, out: Path | None = None)
 
 
 def warmup(day) -> pd.DataFrame | None:
-    """5-minute index candles of earlier days, so EMA 20 starts warm like the live run."""
-    cached = load_cached(instruments.NIFTY, 5)
+    """Index candles of earlier days, so EMA 20 starts warm like the live run."""
+    cached = load_cached(instruments.NIFTY, ps.TIMEFRAME_MIN)
     if cached is not None and len(cached[cached.index.date < day]):
         return cached[cached.index.date < day].tail(500)
     earlier = [f for f in sorted(rec.LIVE_DIR.glob("????-??-??")) if f.name < str(day)]
-    frames = [aggregate_intraday(rec.load_day(f, "NIFTY")[["open", "high", "low", "close", "volume"]], 5)
+    frames = [aggregate_intraday(rec.load_day(f, "NIFTY")[["open", "high", "low", "close", "volume"]],
+                                ps.TIMEFRAME_MIN)
               for f in earlier[-5:]]
     frames = [f for f in frames if not f.empty]
     return pd.concat(frames) if frames else None
@@ -199,7 +204,7 @@ def dhan_future(day, market):
         contract, expiry = ps.find_future(market.master, day, with_expiry=True)
         if (expiry.year, expiry.month) != (day.year, day.month):
             return None   # the contract of that day is no longer listed
-        frame = ps.fetch_intraday(contract, 5, day, day)
+        frame = ps.fetch_intraday(contract, ps.TIMEFRAME_MIN, day, day)
         return frame if len(frame) and frame["volume"].sum() > 0 else None
     except Exception as exc:  # noqa: BLE001 - fall back, say so in the summary
         print(f"  futures unavailable for {day}: {str(exc)[:100]}")
