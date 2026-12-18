@@ -1,6 +1,6 @@
 # Handoff: param-trader (NIFTY weekly option buying)
 
-Updated: 2026-12-16. Written from the code in the two source ZIPs plus the updates below.
+Updated: 2026-12-18. Written from the code in the two source ZIPs plus the updates below.
 
 ## 1. Purpose
 
@@ -18,8 +18,14 @@ show signals and, only after owner approval, place orders with a trailing stop-l
 - Session report and charge-aware evaluation.
 - Live chart redesigned 2026-12-16 (black theme, colour-coded controls, busy lock, optional
   x-axis sync, collapsible side boxes). See section 4.
+- Speed switches 2026-12-18: `.env` flags that turn live chart and recorder features on or off, plus
+  three speed fixes. `.env.example` lists every flag with its default. See section 4.
 
 ## 3. Mismatch to resolve first
+
+- The ZIPs contain no `data/` folder (by design: no local data in archives). Nothing in this handoff has
+  been run on the owner's recorded data. The brief said 125 tests; the unpacked code had 137 passing
+  before the 2026-12-18 changes.
 
 - `core/live_chart.html` IS in `claude_code_strategy_handoff.zip` (the earlier note said it was
   not). It matches the owner's screenshots: paper orders, REAL and waiting orders, Dhan trade
@@ -30,6 +36,64 @@ show signals and, only after owner approval, place orders with a trailing stop-l
   Nobody has looked at it rendered in a real browser except the owner.
 
 ## 4. Changed in this update
+
+### 2026-12-18: speed switches for the live chart and recorder
+
+Why: the owner worried that the work done by the live chart (and the recorder) could slow REAL order
+placement. Measured on a synthetic week of candles (7 day folders, NIFTY, VIX, ATM +/-10 CE/PE, recorder
+book fresh), one chart refresh (`live_view.payload`, asked every second by the page, in the same Python
+process as the order code) took 353 ms before and 137 ms with the shipped defaults (94 ms with RSI and the
+NIFTY pane off, 161 ms with everything old switched on). Real data and a real PC will differ: run
+`python scripts/bench_live_chart.py` on `data/live`.
+
+What made it slow, found by profiling: the RSI (a Python loop over single pandas cells, about 40% of
+the time, computed for both panes), the LLM-prompt table rebuilt every second although the box is
+closed by default, indicators on the NIFTY pane, and every day-CSV re-read and re-parsed every second
+(also once per strike button when the recorder was off).
+
+Speed fixes with no switch (same numbers out):
+- `analysis/indicators.py` `rsi`: plain arrays instead of `.iloc` in the loop. Output is bit-identical to
+  the old version (checked with exact comparison, including the zero-loss branch; also in tests).
+- `core/live_recorder.py` `load_day`: parsed day files are reused while the file is unchanged
+  (mtime and size). Checked identical to the old function on 140 cases (partial duplicate, forming row,
+  missing file, cache hit). Returned frames are copies. Switch `LIVECHART_FILE_CACHE=0` turns it off.
+- The LLM table is built only when asked (`/data?...&prompt=1`, sent only while that box is open).
+
+Switches (read at startup; `config/settings.py` holds the parsing: `env_flag`, `env_number`). The page gets
+its copy through `__FLAGS__` in `live_server.page_bytes()`, like `__TOKEN__` and `__CHARTS__`.
+Defaults that differ from the earlier behaviour are marked (CHANGED).
+
+| Variable | Default | Effect |
+|---|---|---|
+| `LIVECHART_RSI` | 1 | RSI pane and its calculation |
+| `LIVECHART_SPOT_PANE` | 1 | NIFTY/SENSEX pane (with pivots); price in the header stays |
+| `LIVECHART_SPOT_INDICATORS` | 0 (CHANGED) | EMA/VWAP/Bollinger/Supertrend on the NIFTY pane only |
+| `LIVECHART_SL_GUIDE` | 1 | "Is my SL safe?" box |
+| `LIVECHART_LLM_PROMPT` | 0 (CHANGED) | LLM prompt box (table built only while open) |
+| `LIVECHART_SIGNALS` | 1 | strategy list, BUY markers, signal banner; 0 = no strategy runs in the server |
+| `LIVECHART_PAPER` | 1 | paper order box, paper tables, paper SL/target watcher |
+| `LIVECHART_RECORDER_BOX` | 1 | Start/Stop recording box and its status polling |
+| `LIVECHART_FILE_CACHE` | 1 | reuse unchanged day files |
+| `LIVECHART_HISTORY_DAYS` | 7 | day folders read per refresh (2-7); lower shifts EMA/Supertrend/RSI values slightly |
+| `LIVECHART_POLL_SECONDS` | 1 | chart refresh (1-10); paper SL/target check runs on it |
+| `LIVECHART_REAL_POLL_SECONDS` | 10 (CHANGED, was 5) | Dhan orders/positions/trades refresh (3 Dhan calls each); still refreshed right after any order or cancel |
+| `LIVECHART_RECORDER_POLL_SECONDS` | 5 (CHANGED, was 3) | recorder status refresh |
+| `LIVECHART_PAUSE_HIDDEN` | 1 (CHANGED) | no refreshing while the tab is hidden; an open paper trade keeps being watched |
+| `RECORDER_STRIKES_EACH_SIDE` | 10 | strikes recorded each side of ATM (2-10) |
+| `RECORDER_DEPTH_STRIKES` | 10 | strikes each side that get the 5-level book; others subscribe to Quote (price and volume) only |
+| `RECORDER_SNAPSHOT_SECONDS` | 1 | how often `forming.json` / `depth.json` are saved (1-10) |
+| `RECORDER_DEPTH_LOG` | 1 | write `depth_log.csv` |
+| `RECORDER_DEPTH_LOG_SECONDS` | 5 | seconds between depth-log rows (1-60) |
+
+Recorder data switches stay at "record everything" by default, because depth history cannot be fetched
+from Dhan afterwards. `RECORDER_DEPTH_STRIKES` below 10 is risky: strikes are chosen once at the first
+NIFTY tick, so after NIFTY moves further than that many strikes the new ATM has no live book and REAL
+orders on it are refused ("No live price").
+
+Also: `scripts/bench_live_chart.py` (new; times one refresh under presets, `--synthetic` if no data);
+`tests/test_speed_switches.py` (24 new tests); `scripts/record_live.py` reads the recorder switches.
+Not changed: the order path (`core/live_orders.py`). Order checks, the Dhan stop-loss and the two-click
+confirmation are unaffected by any switch.
 
 ### 2026-12-16: live chart UI, token loading, Market Portal
 
@@ -107,12 +171,20 @@ show signals and, only after owner approval, place orders with a trailing stop-l
 
 - 81 tests pass with the overlay; 85 with the recorder fix (pandas 3.0.6 and 3.1.2).
 - 113 tests pass after the 2026-12-16 changes (pandas, Python 3.12, Linux).
+- 161 tests pass after the 2026-12-18 changes (pandas 3.0.6, Python 3.12, Linux; 137 before them).
+- 2026-12-18: page run in jsdom (fake chart library, fake server) with the switches on, off and mixed: the
+  hidden boxes, removed RSI/Pivots chips, request counts, `prompt=1` only while the LLM box is open, no
+  script errors. Recorder run against a fake feed: instrument counts (42 at default; 18 with 4 strikes and
+  depth for 1, of which 6 Full and 12 Quote), depth log rows follow the interval, depth log off writes none,
+  stop file ends it cleanly.
 - Live page logic run in jsdom with a fake chart library: busy lock, strike switch, time-based
   sync. Streamlit "Load / repair" flow run with Streamlit AppTest and a fake backfill.
 - Evaluation and report scripts ran on random synthetic data only; that proves they run,
   nothing about profit.
 - Recorder loop ran against a fake feed (start and one reconnect).
-- Not tested: Record button against a real feed, real Dhan connection, real data, Windows, the real chart library in a browser
+- Not tested: speed switches on real recorded data, on Windows, with a real browser (a hidden tab, resizing
+  with panes removed), and `MarketFeed.Quote` subscriptions against the real Dhan feed (field names checked
+  in the installed `dhanhq` parser only); Record button against a real feed, real Dhan connection, real data, Windows, the real chart library in a browser
   (layout, colours, scroll and zoom feel), the Market Portal warning on screen.
 
 ## 7. Limitations
@@ -127,13 +199,25 @@ show signals and, only after owner approval, place orders with a trailing stop-l
   for 15:30-15:39.
 - Depth history exists only from what the recorder saves.
 - Sync mode assumes the same candle size in all three panes (it uses the chart timeframe).
-- `LIVECHART_CHARTS` and `LIVE_ORDERS` are read at startup only.
+- `LIVECHART_CHARTS`, `LIVE_ORDERS` and all `LIVECHART_*` / `RECORDER_*` switches are read at startup only.
+- The speed numbers above are from synthetic data, not the owner's PC.
+- Order latency itself is untouched: `live_orders.place` does a master-file lookup, three Dhan reads
+  (super orders, positions, trade book) and two log writes before sending, inside one lock. That is where
+  most click-to-send time probably goes. It was not measured. Do not remove those checks without the owner.
+- The Streamlit process also runs the chart server in a thread, so Streamlit reruns share the same Python
+  process as order placement.
+- The page defines a global function `close(reason)` that shadows `window.close`. Harmless so far.
 - Charges and lot size change; compare with a contract note and the instrument master.
 
 ## 8. Next steps
 
 0. Run `python scripts/check_env_token.py`, then check the live chart and Market Portal
    in a browser (sync on and off).
+0a. Copy the new block from `.env.example` into `.env`, restart Streamlit, run
+   `python scripts/bench_live_chart.py` on real `data/live`, and look at the chart with the new defaults
+   (NIFTY pane has no indicator lines, LLM prompt box is gone, Dhan orders refresh every 10 s).
+0b. If order clicks still feel slow, time them (add click-to-acknowledge timing in `live_orders.place`)
+   before changing anything; the checks inside `place` are the likely cost.
 1. Record full sessions and compare prices with the Dhan app.
 2. Run the report with VIX; look only at rows marked `ok`.
 3. Fix one VIX-filtered rule in advance, then test it on sessions recorded afterwards.

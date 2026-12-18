@@ -5,7 +5,7 @@ param-trader/
   .env                      your secrets (never commit)
   requirements.txt
   config/
-    settings.py             reads .env, paths
+    settings.py             reads .env, paths, speed switches (LIVECHART_*, RECORDER_*)
     limit.py                Dhan rate limits and error codes
   core/
     client.py               authenticated Dhan client
@@ -46,6 +46,7 @@ param-trader/
     evaluate_strategies.py  compare strategies, older vs recent data
     diagnose_backtest.py, study_support_bounce.py
     create_claude_code_handoff_zip.py
+    bench_live_chart.py     times one live chart refresh under the .env speed switches
   tests/                    pytest suite
   data/                     everything that is saved (see section 9)
   handoff/                  brief for Claude Code

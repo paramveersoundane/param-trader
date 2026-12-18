@@ -16,7 +16,8 @@ from core.instrument_master import (InstrumentMasterError, load_security_master,
 from core.live_recorder import IST, CandleRecorder
 from core.recorder_control import AlreadyRunning, Heartbeat
 
-STRIKES_EACH_SIDE = 10
+STRIKES_EACH_SIDE = settings.RECORDER_STRIKES_EACH_SIDE   # .env RECORDER_STRIKES_EACH_SIDE
+DEPTH_STRIKES = settings.RECORDER_DEPTH_STRIKES            # .env RECORDER_DEPTH_STRIKES
 RETRY_STEP = 20     # seconds added per failed reconnect
 RETRY_MAX = 120     # longest wait between reconnect attempts
 
@@ -78,11 +79,15 @@ def main() -> None:
                         continue
                     sid = int(contract.security_id)
                     recorder.names[sid] = (f"{side}_{strike:g}", strike, expiry.isoformat())
-                    extra.append((option_segment, str(sid), MarketFeed.Full))
+                    # Full = prices + 5-level book + OI; Quote = prices and volume only (lighter).
+                    packet = MarketFeed.Full if abs(offset) <= DEPTH_STRIKES else MarketFeed.Quote
+                    extra.append((option_segment, str(sid), packet))
             feed.subscribe_symbols(extra)
             chosen.extend(extra)
             subscribed = True
             healthy[0] = f"Recording ATM {atm} +/-{STRIKES_EACH_SIDE}, expiry {expiry}"
+            if DEPTH_STRIKES < STRIKES_EACH_SIDE:
+                healthy[0] += f" (depth for +/-{DEPTH_STRIKES})"
             beat.beat(detail=healthy[0])
             print(f"Recording ATM {atm} +/-{STRIKES_EACH_SIDE}, expiry {expiry}")
 
@@ -110,9 +115,10 @@ def main() -> None:
                 reason = "Stopped from the chart. Candles saved."
                 break
             time.sleep(1)
-            recorder.snapshot()
-            recorder.snapshot_depth()
             loops += 1
+            if loops % settings.RECORDER_SNAPSHOT_SECONDS == 0:     # what the live chart reads
+                recorder.snapshot()
+                recorder.snapshot_depth()
             if thread is not None and not thread.is_alive():          # the feed thread died
                 thread = None
                 attempts += 1
@@ -130,8 +136,9 @@ def main() -> None:
             elif thread is not None and attempts and beat.ticks > ticks_at_connect:
                 attempts = 0                                           # ticks are flowing again
                 beat.beat(detail=healthy[0])
-            if loops % 5 == 0:
+            if settings.RECORDER_DEPTH_LOG and loops % settings.RECORDER_DEPTH_LOG_SECONDS == 0:
                 recorder.log_depth()
+            if loops % 5 == 0:
                 beat.beat()
         else:
             reason = "Market closed. Candles saved."

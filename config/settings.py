@@ -18,6 +18,50 @@ if DHAN_ACCESS_TOKEN.lower().startswith("bearer "):
 # scroll together). Anything else, or unset, leaves each pane independent.
 LIVECHART_CHARTS = os.getenv("LIVECHART_CHARTS", "").strip().strip("'\"").lower()
 
+
+# ---------- speed switches (see .env.example for what each one does) ----------
+def env_flag(name: str, default: bool) -> bool:
+    """1/true/yes/on -> True, 0/false/no/off -> False, unset or anything else -> default."""
+    raw = os.getenv(name, "").strip().strip("'\"").lower()
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    return default
+
+
+def env_number(name: str, default: float, low: float, high: float) -> float:
+    """A number from .env, clamped to [low, high]; unset or not a number -> default."""
+    try:
+        value = float(os.getenv(name, "").strip().strip("'\""))
+    except ValueError:
+        return default
+    return min(max(value, low), high)
+
+
+# Live chart page and chart server.
+LIVECHART_RSI = env_flag("LIVECHART_RSI", True)                  # RSI pane (+ its calculation)
+LIVECHART_SPOT_PANE = env_flag("LIVECHART_SPOT_PANE", True)      # NIFTY/SENSEX candle pane
+LIVECHART_SPOT_INDICATORS = env_flag("LIVECHART_SPOT_INDICATORS", False)  # EMA/Supertrend/Bollinger on it
+LIVECHART_SL_GUIDE = env_flag("LIVECHART_SL_GUIDE", True)        # "Is my SL safe?" box
+LIVECHART_LLM_PROMPT = env_flag("LIVECHART_LLM_PROMPT", False)   # "LLM prompt" box
+LIVECHART_SIGNALS = env_flag("LIVECHART_SIGNALS", True)          # strategy list and BUY markers
+LIVECHART_PAPER = env_flag("LIVECHART_PAPER", True)              # paper order box and paper tables
+LIVECHART_RECORDER_BOX = env_flag("LIVECHART_RECORDER_BOX", True)  # Start/Stop recording box
+LIVECHART_FILE_CACHE = env_flag("LIVECHART_FILE_CACHE", True)    # reuse unchanged CSV reads
+LIVECHART_PAUSE_HIDDEN = env_flag("LIVECHART_PAUSE_HIDDEN", True)  # stop polling in a hidden tab
+LIVECHART_HISTORY_DAYS = int(env_number("LIVECHART_HISTORY_DAYS", 7, 2, 7))  # day folders read per refresh
+LIVECHART_POLL_SECONDS = env_number("LIVECHART_POLL_SECONDS", 1, 1, 10)      # chart refresh
+LIVECHART_REAL_POLL_SECONDS = env_number("LIVECHART_REAL_POLL_SECONDS", 10, 5, 120)  # Dhan orders/positions
+LIVECHART_RECORDER_POLL_SECONDS = env_number("LIVECHART_RECORDER_POLL_SECONDS", 5, 2, 60)
+
+# Recorder (scripts/record_live.py).
+RECORDER_STRIKES_EACH_SIDE = int(env_number("RECORDER_STRIKES_EACH_SIDE", 10, 2, 10))
+RECORDER_DEPTH_STRIKES = int(env_number("RECORDER_DEPTH_STRIKES", 10, 0, 10))  # strikes each side with 5-level depth
+RECORDER_SNAPSHOT_SECONDS = int(env_number("RECORDER_SNAPSHOT_SECONDS", 1, 1, 10))  # forming.json and depth.json
+RECORDER_DEPTH_LOG = env_flag("RECORDER_DEPTH_LOG", True)        # depth_log.csv for later analysis
+RECORDER_DEPTH_LOG_SECONDS = int(env_number("RECORDER_DEPTH_LOG_SECONDS", 5, 1, 60))
+
 DATA_DIR = ROOT / "data"
 DATA_DIR.mkdir(exist_ok=True)
 

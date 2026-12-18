@@ -19,9 +19,22 @@ def charts_mode() -> str:
     return "sync" if settings.LIVECHART_CHARTS == "sync" else "independent"
 
 
+def page_flags() -> dict:
+    """The .env speed switches the page needs. Read at startup (restart Streamlit to change)."""
+    return {"rsi": settings.LIVECHART_RSI, "spotPane": settings.LIVECHART_SPOT_PANE,
+            "spotIndicators": settings.LIVECHART_SPOT_INDICATORS, "slGuide": settings.LIVECHART_SL_GUIDE,
+            "llmPrompt": settings.LIVECHART_LLM_PROMPT, "signals": settings.LIVECHART_SIGNALS,
+            "paper": settings.LIVECHART_PAPER, "recorderBox": settings.LIVECHART_RECORDER_BOX,
+            "pauseHidden": settings.LIVECHART_PAUSE_HIDDEN,
+            "pollMs": int(settings.LIVECHART_POLL_SECONDS * 1000),
+            "realPollMs": int(settings.LIVECHART_REAL_POLL_SECONDS * 1000),
+            "recorderPollMs": int(settings.LIVECHART_RECORDER_POLL_SECONDS * 1000)}
+
+
 def page_bytes() -> bytes:
     html = PAGE.read_bytes()
-    return html.replace(b"__TOKEN__", TOKEN.encode()).replace(b"__CHARTS__", charts_mode().encode())
+    return (html.replace(b"__TOKEN__", TOKEN.encode()).replace(b"__CHARTS__", charts_mode().encode())
+            .replace(b"__FLAGS__", json.dumps(page_flags()).encode()))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -50,7 +63,7 @@ class Handler(BaseHTTPRequestHandler):
                 data = live_view.payload(
                     query["side"], int(query["strike"]), query.get("expiry", ""),
                     3 if query.get("min") == "3" else 1, query.get("strategy", ""),
-                    held=query.get("held", ""))
+                    held=query.get("held", ""), prompt=query.get("prompt") == "1")
             else:
                 return self.send_error(404)
             self.reply(json.dumps(data, default=float).encode(), "application/json")

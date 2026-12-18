@@ -13,6 +13,7 @@ FILES = (
     Path("scripts") / "create_claude_code_handoff_zip.py",
     Path("requirements.txt"),
     Path("FileStructure.md"),
+    Path(".env.example"),
     Path("app") / "main_portal.py",
     Path("app") / "streamlit_app.py",
     Path("analysis") / "__init__.py",

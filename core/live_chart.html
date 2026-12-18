@@ -179,10 +179,10 @@ details.side-d[open]>summary h3{color:var(--text)}
   <div id="charts">
     <div class="panel"><div class="ph"><h3 id="title">Option</h3><span class="pill sync" id="syncBadge" hidden>X-axis synced</span></div><div id="option"></div></div>
     <div class="panel" id="rsiBox"><div class="ph"><h3>Option RSI 14</h3></div><div id="rsi"></div></div>
-    <div class="panel"><div class="ph"><h3 id="spotTitle">NIFTY</h3></div><div id="nifty"></div></div>
+    <div class="panel" id="spotBox"><div class="ph"><h3 id="spotTitle">NIFTY</h3></div><div id="nifty"></div></div>
   </div>
   <div id="side2">
-    <div class="box"><h3>Paper order (no real orders)</h3>
+    <div class="box" id="paperBox"><h3>Paper order (no real orders)</h3>
       <div class="row"><span class="lbl">SL</span><input type="number" id="slp" value="10" min="0.05" step="0.05"><span class="lbl">Target</span><input type="number" id="tgp" value="15" min="0.05" step="0.05"></div>
       <div class="row"><button id="buy" class="b-buy">Paper BUY</button><button id="exit" class="b-exit">Exit</button></div><div id="pos" class="muted"></div></div>
     <details class="box side-d" id="dBook"><summary><h3>Depth</h3></summary><div id="book"></div></details>
@@ -200,7 +200,7 @@ details.side-d[open]>summary h3{color:var(--text)}
       <div class="row"><button id="ipCheck">Check IP</button></div><div id="ipInfo"></div></div>
     <details class="box side-d" id="dSL"><summary><h3>Is my SL safe? (this option, chart timeframe)</h3></summary><div id="slbox">Waiting for candles…</div></details>
     <details class="box side-d" id="dLLM"><summary><h3>LLM prompt</h3></summary><div class="row"><button id="make" class="b-primary">Generate and copy</button></div><textarea id="prompt" readonly></textarea></details>
-    <div class="box"><h3>Recorder (saves live candles and depth to data/live)</h3>
+    <div class="box" id="recBox"><h3>Recorder (saves live candles and depth to data/live)</h3>
       <div class="row tight"><button id="rec" class="b-rec b-wide" disabled>Checking…</button></div>
       <div id="recInfo" class="muted"></div></div>
   </div>
@@ -216,7 +216,20 @@ const fmt = v => v == null || v === '' || isNaN(v) ? (v ?? '–') : Number(v).to
 const sgn = v => (+v >= 0 ? 'g' : 'r');
 // Set by the server from LIVECHART_CHARTS in .env. Opening the file directly leaves it unset (independent).
 const SYNC = '__CHARTS__' === 'sync';
+// Speed switches from .env (LIVECHART_*). Opening the file directly leaves __FLAGS__ unset: everything on, default speed.
+const FLAGS = (() => {
+  const on = {rsi: true, spotPane: true, spotIndicators: true, slGuide: true, llmPrompt: true, signals: true, paper: true,
+              recorderBox: true, pauseHidden: false, pollMs: 1000, realPollMs: 5000, recorderPollMs: 3000};
+  try { return {...on, ...JSON.parse('__FLAGS__')}; } catch (e) { return on; }
+})();
+const hide = (id, off) => { if (off) { const el = $(id); if (el) el.hidden = true; } };
+hide('rsiBox', !FLAGS.rsi); hide('spotBox', !FLAGS.spotPane); hide('dSL', !FLAGS.slGuide); hide('dLLM', !FLAGS.llmPrompt);
+hide('signal', !FLAGS.signals); hide('strategy', !FLAGS.signals); hide('paperBox', !FLAGS.paper); hide('dDays', !FLAGS.paper);
+hide('dList', !FLAGS.paper); hide('recBox', !FLAGS.recorderBox);
+const pageHidden = () => FLAGS.pauseHidden && document.hidden && !(pos && !pos.closed);   // an open paper trade must keep being watched
 const NAMES = {ema9:'EMA 9', ema20:'EMA 20', vwap:'VWAP', bb:'Bollinger', st:'Supertrend', rsi:'RSI', pivots:'Pivots'};
+if (!FLAGS.rsi) delete NAMES.rsi;
+if (!FLAGS.spotPane) delete NAMES.pivots;
 const COLORS = {ema9:'#38bdf8', ema20:'#fb923c', vwap:'#c084fc', bbu:'#64748b', bbl:'#64748b', st:'#facc15', rsi:'#60a5fa'};
 const LEGEND = {...COLORS, bb:'#64748b', pivots:'#94a3b8'};
 const UI = {panel:'#07090c', grid:'#11151b', border:'#1b2028', text:'#8a93a1', up:'#22c55e', down:'#ef4444', cross:'#475569'};
@@ -266,8 +279,10 @@ function make(id, height, keys, candles) {
   return {chart, el: $(id), series, last: {}, lines: [], times: []};
 }
 const overlays = ['ema9','ema20','vwap','bbu','bbl','st'];
-const panes = {option: make('option', 380, overlays, true), rsi: make('rsi', 120, ['rsi']), nifty: make('nifty', 260, overlays.filter(k => k !== 'vwap'), true)};
-[70, 30].forEach(p => panes.rsi.series.rsi.createPriceLine({price: p, color: '#334155', lineStyle: 2, lineWidth: 1, axisLabelVisible: false, title: ''}));
+const panes = {option: make('option', 380, overlays, true)};
+if (FLAGS.rsi) panes.rsi = make('rsi', 120, ['rsi']);
+if (FLAGS.spotPane) panes.nifty = make('nifty', 260, overlays.filter(k => k !== 'vwap'), true);
+if (panes.rsi) [70, 30].forEach(p => panes.rsi.series.rsi.createPriceLine({price: p, color: '#334155', lineStyle: 2, lineWidth: 1, axisLabelVisible: false, title: ''}));
 const fit = () => Object.values(panes).forEach(p => p.chart.applyOptions({width: p.el.clientWidth}));
 new ResizeObserver(fit).observe($('charts'));
 
@@ -357,10 +372,11 @@ async function loadMeta() {
   if (strike === null) strike = meta.atm;
 }
 async function poll() {
-  if (!trades || ticks % 5 === 0) await loadTrades();
+  if (FLAGS.paper && (!trades || ticks % 5 === 0)) await loadTrades();
   if (!meta || !meta.expiry || ++ticks % 30 === 0) await loadMeta();
   if (!meta.expiry) { $('head').innerHTML = '<span class="muted">No data yet. Click Start recording in the side panel, or "Load / repair from Dhan".</span>'; return; }
-  const q = params().toString(), res = await fetch('data?' + q);
+  const q = params().toString(), askPrompt = FLAGS.llmPrompt && $('dLLM').open;   // the prompt table is built only while its box is open
+  const res = await fetch('data?' + q + (askPrompt ? '&prompt=1' : ''));
   if (!res.ok) throw new Error(res.statusText);
   const d = await res.json();
   if (q !== params().toString()) return;
@@ -370,9 +386,9 @@ async function poll() {
   Object.keys(panes).forEach(k => draw(panes[k], k === 'nifty' ? d.nifty : d.option, reset));
   if (SYNC) { if (reset) centre(panes.option, d.option.candles.length); syncFrom(reset ? 'option' : lead); }
   panes.option.series.candles.setMarkers(d.markers.map(time => ({time, position: 'belowBar', color: UI.up, shape: 'arrowUp', text: 'BUY'})));
-  $('rsiBox').style.visibility = show.rsi ? 'visible' : 'hidden';
-  priceLines(panes.nifty, show.pivots ? Object.entries(d.nifty.levels).map(([n, p]) => [n, p, '#64748b']) : []);
-  checkPosition();
+  if (panes.rsi) $('rsiBox').style.visibility = show.rsi ? 'visible' : 'hidden';
+  if (panes.nifty) priceLines(panes.nifty, show.pivots ? Object.entries(d.nifty.levels).map(([n, p]) => [n, p, '#64748b']) : []);
+  if (FLAGS.paper) checkPosition();
   const mine = pos && pos.name === `${side}_${strike}` && pos.expiry === meta.expiry && !pos.closed;
   priceLines(panes.option, mine ? [['Entry', pos.entry, '#3b82f6'], ['SL', pos.sl, UI.down], ['Target', pos.target, UI.up]] : []);
   render();
@@ -423,7 +439,8 @@ function slGuide() {
 }
 $('slbox').onclick = e => { const v = e.target.dataset?.sl; if (!v) return; e.preventDefault(); if (working) return; $('rsl').value = v; disarm(); preview(); };
 function render() {
-  signalText(); slGuide();
+  if (FLAGS.signals) signalText();
+  if (FLAGS.slGuide) slGuide();
   const v = data.vix, q = data.quote || {};
   $('head').innerHTML = `<div class="stat"><small>${U.name}</small><b>${data.spot?.toFixed(2)}</b>${niftyChange()}</div>` +
     `<div class="stat"><small>India VIX</small><b>${v ? v.last.toFixed(2) : 'n/a'}</b>${v ? `<span class="${v.change >= 0 ? 'r' : 'g'}">${v.change >= 0 ? '+' : ''}${v.change.toFixed(2)}</span>` : ''}</div>` +
@@ -527,7 +544,7 @@ $('rec').onclick = () => run('recorder', async () => {
   await loadRecorder();
   if (note) { recNote = {text: note, until: Date.now() + 10000}; drawRecorder(); }
 }, $('rec'));
-loadRecorder(); setInterval(loadRecorder, 3000);
+if (FLAGS.recorderBox) { loadRecorder(); setInterval(() => { if (!pageHidden()) loadRecorder(); }, FLAGS.recorderPollMs); }
 function closedTable() {
   const rows = real.closed || [], cols = ['time','name','qty','buy','sell','gross','charges','net'];
   if (!rows.length) return '';
@@ -598,7 +615,7 @@ $('ipCheck').onclick = () => run('ip', checkIP, $('ipCheck'));
 ['dLive', 'dDays', 'dList', 'dBook', 'dSL', 'dLLM'].forEach(id => { $(id).open = store(id) ?? id !== 'dLLM'; $(id).ontoggle = () => store(id, $(id).open); });
 $('today').checked = store('today') !== false;
 $('today').onchange = () => { store('today', $('today').checked); drawLive(); if (trades) applyTrades(trades); };
-loadReal(); setInterval(loadReal, 5000); setInterval(preview, 500);
+loadReal(); setInterval(() => { if (!pageHidden()) loadReal(); }, FLAGS.realPollMs); setInterval(preview, 500);
 $('csv').onclick = () => {
   if (!trades?.length) return;
   const text = [Object.keys(trades[0]).join(','), ...trades.map(r => Object.values(r).join(','))].join('\n');
@@ -648,6 +665,10 @@ ${data.recent}
 Reply with: view, evidence for, evidence against, entry condition, invalidation, confidence.`;
   t.select(); document.execCommand('copy');
 };
-async function loop() { try { await poll(); } catch (e) { $('status').textContent = 'Retrying: ' + e.message; } setTimeout(loop, 1000); }
+async function loop() {
+  if (!pageHidden()) { try { await poll(); } catch (e) { $('status').textContent = 'Retrying: ' + e.message; } }
+  setTimeout(loop, pageHidden() ? 1000 : FLAGS.pollMs);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadReal(); if (FLAGS.recorderBox) loadRecorder(); } });
 loop();
 </script>

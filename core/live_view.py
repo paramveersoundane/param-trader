@@ -7,7 +7,7 @@ import pandas as pd
 from analysis.backtest import aggregate_intraday
 from analysis.indicators import (atr, bollinger_bands, ema, previous_day_pivots, rsi,
                                  supertrend, vwap)
-from config import underlying
+from config import settings, underlying
 from core import live_recorder as rec
 from strategies.contracts import StrategyContext
 from strategies.registry import available_strategies, load_strategy
@@ -20,14 +20,15 @@ def _u():
 
 
 def _strategies() -> list:
-    return available_strategies() if _u().strategies else []  # the bundled ones are NIFTY-tuned
+    # the bundled ones are NIFTY-tuned; LIVECHART_SIGNALS=0 turns the whole feature off
+    return available_strategies() if _u().strategies and settings.LIVECHART_SIGNALS else []
 
 IST_SHIFT = 19800  # Lightweight Charts draws UTC, so shift to show IST clock time.
 _signals = {}
 
 
 def day_folders() -> list:
-    return sorted(p for p in rec.LIVE_DIR.glob("????-??-??") if p.is_dir())[-7:]
+    return sorted(p for p in rec.LIVE_DIR.glob("????-??-??") if p.is_dir())[-settings.LIVECHART_HISTORY_DAYS:]
 
 
 def contracts() -> dict:
@@ -138,28 +139,32 @@ def _candle_time(t) -> int:
     return int(t.timestamp()) + IST_SHIFT
 
 
-def _indicators(bars: pd.DataFrame) -> pd.DataFrame:
+def _indicators(bars: pd.DataFrame, with_rsi: bool = True) -> pd.DataFrame:
     _, upper, lower = bollinger_bands(bars.close)
     trend = supertrend(bars)
     return bars.assign(ema9=ema(bars.close, 9), ema20=ema(bars.close, 20), vwap=vwap(bars),
                        bbu=upper, bbl=lower, st=trend.supertrend, stdir=trend.direction,
-                       rsi=rsi(bars.close))
+                       rsi=rsi(bars.close) if with_rsi else float("nan"))
 
 
-def _chart(bars: pd.DataFrame, minutes: int) -> dict:
+def _chart(bars: pd.DataFrame, minutes: int, indicators: bool = True, with_rsi: bool = True) -> dict:
+    """Candles, indicator lines and pivot levels. indicators=False draws candles and pivots only."""
     keys = ("ema9", "ema20", "vwap", "bbu", "bbl", "st", "rsi")
     if bars.empty:
         return {"candles": [], "levels": {}, "atr": None, **{k: [] for k in keys}}
-    full = _indicators(aggregate_intraday(bars[["open", "high", "low", "close", "volume"]], minutes))
+    full = aggregate_intraday(bars[["open", "high", "low", "close", "volume"]], minutes)
+    if indicators:
+        full = _indicators(full, with_rsi)
     shown = full[full.index >= full.index[-1].normalize() - timedelta(days=1)]
     level = atr(full[["high", "low", "close"]], 14).iloc[-1]
     out = {"atr": round(float(level), 2) if pd.notna(level) else None,
            "candles": [{"time": _candle_time(t), "open": r.open, "high": r.high, "low": r.low,
                         "close": r.close} for t, r in shown.iterrows()]}
     for k in keys:
-        out[k] = _points(shown[k])
-    for point, (_, row) in zip(out["st"], shown[shown.st.notna()].iterrows()):
-        point["color"] = "#2fb67c" if row.stdir > 0 else "#e5534b"
+        out[k] = _points(shown[k]) if indicators and (k != "rsi" or with_rsi) else []
+    if indicators:
+        for point, (_, row) in zip(out["st"], shown[shown.st.notna()].iterrows()):
+            point["color"] = "#2fb67c" if row.stdir > 0 else "#e5534b"
     pivots = previous_day_pivots(full).iloc[-1].dropna()
     out["levels"] = {k: round(float(x), 2) for k, x in pivots.items() if k in ("P", "R1", "R2", "S1", "S2")}
     return out
@@ -197,7 +202,8 @@ def _recent(spot, option, vix) -> str:
 
 
 def payload(side: str, strike: int, expiry: str, minutes: int, strategy: str,
-            now=None, held: str = "") -> dict:
+            now=None, held: str = "", prompt: bool = False) -> dict:
+    """prompt=True also builds the table for the LLM prompt (only when that box is open)."""
     now = now or datetime.now(IST)
     name = f"{side}_{strike}"
     spot, vix = series(_u().name), series("VIX")
@@ -213,8 +219,11 @@ def payload(side: str, strike: int, expiry: str, minutes: int, strategy: str,
     today_vix = vix[vix.index.date == vix.index[-1].date()] if len(vix) else vix
     earlier = spot.close[spot.index.date < spot.index[-1].date()] if len(spot) else spot
     out = {"prev": float(earlier.iloc[-1]) if len(earlier) else None,
-           "nifty": _chart(spot, minutes), "option": _chart(option, minutes), "atm": atm,
-           "chain": chain, "markers": [], "error": "", "recent": _recent(spot, option, vix),
+           "nifty": (_chart(spot, minutes, settings.LIVECHART_SPOT_INDICATORS, False)
+                     if settings.LIVECHART_SPOT_PANE else _chart(spot.iloc[0:0], minutes)),
+           "option": _chart(option, minutes, True, settings.LIVECHART_RSI), "atm": atm,
+           "chain": chain, "markers": [], "error": "",
+           "recent": _recent(spot, option, vix) if prompt and settings.LIVECHART_LLM_PROMPT else "",
            "spot": float(spot.close.iloc[-1]) if len(spot) else None,
            "vix": {"last": float(today_vix.close.iloc[-1]),
                    "change": float(today_vix.close.iloc[-1] - today_vix.open.iloc[0])} if len(vix) else None,

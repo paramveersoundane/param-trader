@@ -164,18 +164,45 @@ def read_shared(read):
             time.sleep(0.05)
 
 
+_day_cache: dict = {}
+
+
+def _day_base(path: Path) -> pd.DataFrame:
+    """One day's CSV, parsed, sorted and de-duplicated. Reused while the file is unchanged."""
+    def read() -> pd.DataFrame:
+        stamp = path.stat()
+        key = (stamp.st_mtime_ns, stamp.st_size)
+        hit = _day_cache.get(path) if settings.LIVECHART_FILE_CACHE else None
+        if hit and hit[0] == key:
+            return hit[1].copy()
+        frame = pd.read_csv(path)
+        frame["time"] = pd.to_datetime(frame["time"], utc=True).dt.tz_convert(IST)
+        frame = frame.sort_values(["time", "partial"], kind="stable").drop_duplicates("time")
+        if settings.LIVECHART_FILE_CACHE:
+            if len(_day_cache) > 800:      # days x instruments is a few hundred; never grow without limit
+                _day_cache.clear()
+            _day_cache[path] = (key, frame)
+        return frame.copy()
+    return read_shared(read)
+
+
 def load_day(folder: Path, name: str, forming: bool = False) -> pd.DataFrame:
     """One instrument's recorded candles; a complete row beats a partial duplicate."""
     path = folder / f"{name}.csv"
-    frame = read_shared(lambda: pd.read_csv(path)) if path.exists() else pd.DataFrame(columns=FIELDS)
+    if path.exists():
+        frame = _day_base(path)
+    else:
+        frame = pd.DataFrame(columns=FIELDS)
+        frame["time"] = pd.to_datetime(frame["time"], utc=True).dt.tz_convert(IST)
     live = folder / "forming.json"
     if forming and live.exists():
         row = json.loads(read_shared(live.read_text)).get(name)
         if row:
-            frame = pd.concat([frame, pd.DataFrame([row])])
-    frame["time"] = pd.to_datetime(frame["time"], utc=True).dt.tz_convert(IST)
-    frame = frame.sort_values(["time", "partial"], kind="stable")
-    return frame.drop_duplicates("time").set_index("time")
+            extra = pd.DataFrame([row])
+            extra["time"] = pd.to_datetime(extra["time"], utc=True).dt.tz_convert(IST)
+            frame = pd.concat([frame, extra])
+            frame = frame.sort_values(["time", "partial"], kind="stable").drop_duplicates("time")
+    return frame.set_index("time")
 
 
 def rolling_atm(folder: Path, side: str) -> pd.DataFrame:

@@ -130,12 +130,15 @@ def rsi(series: pd.Series, length: int = 14) -> pd.Series:
             return 50.0 if gain == 0 else 100.0
         return 100 - 100 / (1 + gain / loss)
 
-    result.iloc[length] = value(average_gain, average_loss)
+    # Plain arrays: element-by-element pandas access made this the slowest part of the live chart.
+    up, down = gains.to_numpy(dtype=float), losses.to_numpy(dtype=float)
+    out = result.to_numpy(copy=True)
+    out[length] = value(average_gain, average_loss)
     for i in range(length + 1, len(series)):
-        average_gain = ((length - 1) * average_gain + gains.iloc[i]) / length
-        average_loss = ((length - 1) * average_loss + losses.iloc[i]) / length
-        result.iloc[i] = value(average_gain, average_loss)
-    return result
+        average_gain = ((length - 1) * average_gain + up[i]) / length
+        average_loss = ((length - 1) * average_loss + down[i]) / length
+        out[i] = value(average_gain, average_loss)
+    return pd.Series(out, index=series.index, dtype="float64")
 
 
 def macd(
