@@ -1,4 +1,4 @@
-"""REAL Dhan Super Orders: one lot, index option BUY (NIFTY, or SENSEX on BSE), limit entry. Fails closed.
+"""REAL Dhan Super Orders: LIVE_MAX_LOTS lots (default 1), index option BUY (NIFTY, or SENSEX on BSE), limit entry. Fails closed.
 
 Off unless .env has LIVE_ORDERS=1 (LIVE_ORDERS_SENSEX=1 for the SENSEX app). Every order needs a click and a confirmation.
 No automatic retries.
@@ -14,7 +14,11 @@ from core import live_recorder as rec
 from core import live_view
 from core.client import get_client, is_ok
 
-MAX_LOTS, MAX_ORDERS_PER_DAY, MAX_DAILY_LOSS = 1, 10, 1500.0
+# The limits live in .env (LIVE_MAX_LOTS, LIVE_MAX_ORDERS_PER_DAY, LIVE_MAX_DAILY_LOSS), read in
+# config/settings.py at startup. The defaults are the old fixed values: 1 lot, 10 orders, Rs 1500.
+MAX_LOTS = settings.LIVE_MAX_LOTS
+MAX_ORDERS_PER_DAY = settings.LIVE_MAX_ORDERS_PER_DAY
+MAX_DAILY_LOSS = settings.LIVE_MAX_DAILY_LOSS
 WAITING = {"TRANSIT", "PENDING", "PART_TRADED"}
 FIELDS = ["id", "time", "name", "expiry", "quantity", "limit", "sl", "target", "trail",
           "order_id", "status", "message"]

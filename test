@@ -1,0 +1,30 @@
+The Gap It Can Fill
+Algorithmic trading tooling is still split into two awkward camps:
+
+Retail no-code/chart builders: Fast to click together, weak on parameter governance, walk-forward validation, and multi-venue execution.
+
+Institutional stacks: Strong controls and routing, heavy engineering overhead, and poor fit for lean teams.
+
+param-trader can sit in the middle as a parameter governance and simulation layer—enforcing out-of-sample checks, parameter-drift alerts, and broker-agnostic risk limits before capital moves.
+
+Expanding the Startup Idea
+Core Product Wedge
+Declarative Parameter Registry: Store strategy configs in Git-friendly schemas with diffs, rollback, and approval gates.
+
+Sensitivity & Regime Engine: Map where PnL collapses under small parameter shifts, spread spikes, or latency changes.
+
+Pre-Trade Guardrails: Block live deployment if a parameter set fails drawdown caps, correlation limits, or exchange/broker rules.
+
+Target Segments & Monetization
+
+
+
+
+We will use a Claude subscription for param-trader as a founder development and prototyping stack, not as live trading infrastructure:
+
+Interactive & agentic coding: Use the plan's app/coding allowance to scaffold the CLI, parameter-schema validators, backtest-diff tools, and documentation.
+
+Linked API prototyping (where eligible): Claim any included monthly API credits on eligible tiers (such as Max at $100/mo or Ultra at $200/mo, subject to billing-cycle expiry and program rules) to test automated config-review prompts, agent workflows, and evaluation harnesses on sample datasets.   
+Claude
+
+Strict separation from production: Keep deterministic math, walk-forward backtests, risk gates, and order routing outside the LLM; never let subscription-backed prompts execute trades or replace metered API billing for customer traffic.

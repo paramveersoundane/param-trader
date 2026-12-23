@@ -186,7 +186,7 @@ details.side-d[open]>summary h3{color:var(--text)}
       <div class="row"><span class="lbl">SL</span><input type="number" id="slp" value="10" min="0.05" step="0.05"><span class="lbl">Target</span><input type="number" id="tgp" value="15" min="0.05" step="0.05"></div>
       <div class="row"><button id="buy" class="b-buy">Paper BUY</button><button id="exit" class="b-exit">Exit</button></div><div id="pos" class="muted"></div></div>
     <details class="box side-d" id="dBook"><summary><h3>Depth</h3></summary><div id="book"></div></details>
-    <div class="box real"><h3>REAL order · 1 lot</h3><div id="realState">Checking…</div>
+    <div class="box real"><h3>REAL order · <span id="realLots">1 lot</span></h3><div id="realState">Checking…</div>
       <div class="what"><b id="what"></b></div>
       <div class="row"><span class="lbl">Limit</span><input type="number" id="rl" step="0.05"><button id="ask">Use ask</button></div>
       <div class="row"><span class="lbl">SL</span><input type="number" id="rsl" value="10" step="0.05"><span class="lbl">Tgt</span><input type="number" id="rtg" value="15" step="0.05"></div>
@@ -219,9 +219,10 @@ const SYNC = '__CHARTS__' === 'sync';
 // Speed switches from .env (LIVECHART_*). Opening the file directly leaves __FLAGS__ unset: everything on, default speed.
 const FLAGS = (() => {
   const on = {rsi: true, spotPane: true, spotIndicators: true, slGuide: true, llmPrompt: true, signals: true, paper: true,
-              recorderBox: true, pauseHidden: false, pollMs: 1000, realPollMs: 5000, recorderPollMs: 3000};
+              recorderBox: true, pauseHidden: false, pollMs: 1000, realPollMs: 5000, recorderPollMs: 3000, maxLots: 1};
   try { return {...on, ...JSON.parse('__FLAGS__')}; } catch (e) { return on; }
 })();
+$('realLots').textContent = FLAGS.maxLots === 1 ? '1 lot' : `${FLAGS.maxLots} lots`;   // from LIVE_MAX_LOTS in .env
 const hide = (id, off) => { if (off) { const el = $(id); if (el) el.hidden = true; } };
 hide('rsiBox', !FLAGS.rsi); hide('spotBox', !FLAGS.spotPane); hide('dSL', !FLAGS.slGuide); hide('dLLM', !FLAGS.llmPrompt);
 hide('signal', !FLAGS.signals); hide('strategy', !FLAGS.signals); hide('paperBox', !FLAGS.paper); hide('dDays', !FLAGS.paper);
@@ -502,7 +503,7 @@ function preview() {
   if (ok && !typed && document.activeElement !== $('rl')) $('rl').value = (+q.levels[0].ask_price).toFixed(2);
   const limit = +$('rl').value, sl = +$('rsl').value, tg = +$('rtg').value;
   $('what').textContent = `BUY ${strike} ${side} · ${meta?.expiry || ''}`;
-  $('preview').innerHTML = ok && limit ? `Stop <span class="r">${(limit - sl).toFixed(2)}</span> · Target <span class="g">${(limit + tg).toFixed(2)}</span> · Trail ${+$('trail').value || 'off'}<br>Planned loss ≈ Rs ${(sl * U.lot).toFixed(0)} + charges` : 'Waiting for a live price.';
+  $('preview').innerHTML = ok && limit ? `Stop <span class="r">${(limit - sl).toFixed(2)}</span> · Target <span class="g">${(limit + tg).toFixed(2)}</span> · Trail ${+$('trail').value || 'off'}<br>Planned loss ≈ Rs ${(sl * U.lot * FLAGS.maxLots).toFixed(0)} + charges` : 'Waiting for a live price.';
   $('realBuy').disabled = !!working || !real.enabled || !!real.error || !ok;
   const w = +$('wl').value;
   $('wPreview').innerHTML = w ? `Stop <span class="r">${(w - sl).toFixed(2)}</span> · Target <span class="g">${(w + tg).toFixed(2)}</span> (SL, Tgt, Trail from above)` : 'Fills only if the price falls to this.';

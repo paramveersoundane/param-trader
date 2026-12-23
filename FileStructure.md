@@ -20,6 +20,7 @@ param-trader/
     live_view.py            builds the live chart data, indicators, signals
     live_server.py          local server for the chart (127.0.0.1:8765)
     live_chart.html         the chart screen (browser side)
+    auth.py                 new access token from client id, PIN (.env) and a TOTP code typed at runtime; saves expiry
     live_orders.py          REAL orders, limits, charges, IP check
     paper_trades.py         paper trade log
   analysis/
@@ -35,10 +36,12 @@ param-trader/
   app/
     streamlit_app.py        entry point and navigation
     main_portal.py, history_data.py, live_signals.py, live_chart.py
+    token_gate.py           screen that asks for the TOTP code when the token has ended
     chart.py, interactive_chart.py, option_chart.py, option_panel.py
   scripts/
     test_connection.py      checks your token (hides secrets)
     check_env_token.py      shows which token is used and when it expires
+    generate_token.py       asks for a TOTP code and saves a new access token in .env (only if the token has ended)
     fetch_history.py        download history
     fetch_vix.py            download India VIX candles
     record_live.py          live recorder (run during market hours)

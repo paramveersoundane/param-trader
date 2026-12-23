@@ -6,6 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import streamlit as st
 
+from app.token_gate import require_valid_token
 from config import underlying
 
 popout = st.query_params.get("popout", "false").lower() in {"1", "true", "yes"}
@@ -14,6 +15,8 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="collapsed" if popout else "expanded",
 )
+
+require_valid_token()   # asks for a TOTP code when the Dhan token is missing or has ended
 
 page = st.navigation(
     [

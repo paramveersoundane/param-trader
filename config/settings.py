@@ -14,6 +14,10 @@ DHAN_ACCESS_TOKEN = os.getenv("DHAN_ACCESS_TOKEN", "").strip().strip("'\"")
 if DHAN_ACCESS_TOKEN.lower().startswith("bearer "):
     DHAN_ACCESS_TOKEN = DHAN_ACCESS_TOKEN[7:].strip()
 
+# Token generation (core/auth.py). The PIN stays in .env; the 6-digit TOTP code is never stored,
+# it is typed when a new token is needed. The rest of the project keeps using DHAN_ACCESS_TOKEN.
+DHAN_PIN = os.getenv("DHAN_PIN", "").strip().strip("'\"")
+
 # Live chart: "sync" links the x-axis of the option, RSI and NIFTY panes (zoom and
 # scroll together). Anything else, or unset, leaves each pane independent.
 LIVECHART_CHARTS = os.getenv("LIVECHART_CHARTS", "").strip().strip("'\"").lower()
@@ -35,6 +39,8 @@ def env_number(name: str, default: float, low: float, high: float) -> float:
     try:
         value = float(os.getenv(name, "").strip().strip("'\""))
     except ValueError:
+        return default
+    if value != value:          # "nan" would slip past every limit check
         return default
     return min(max(value, low), high)
 
@@ -62,6 +68,11 @@ RECORDER_SNAPSHOT_SECONDS = int(env_number("RECORDER_SNAPSHOT_SECONDS", 1, 1, 10
 RECORDER_DEPTH_LOG = env_flag("RECORDER_DEPTH_LOG", True)        # depth_log.csv for later analysis
 RECORDER_DEPTH_LOG_SECONDS = int(env_number("RECORDER_DEPTH_LOG_SECONDS", 5, 1, 60))
 
+# REAL order limits (core/live_orders.py). Read at startup; an unset or unreadable value uses the default.
+LIVE_MAX_LOTS = int(env_number("LIVE_MAX_LOTS", 1, 1, 50))                      # lots per REAL order
+LIVE_MAX_ORDERS_PER_DAY = int(env_number("LIVE_MAX_ORDERS_PER_DAY", 10, 1, 100))  # REAL orders per day
+LIVE_MAX_DAILY_LOSS = env_number("LIVE_MAX_DAILY_LOSS", 1500.0, 0, 1_000_000)   # Rs; 0 blocks every order
+
 DATA_DIR = ROOT / "data"
 DATA_DIR.mkdir(exist_ok=True)
 
@@ -84,4 +95,18 @@ def require_credentials() -> None:
         raise RuntimeError(
             f"Missing in .env: {', '.join(missing)}. "
             "Copy .env.example to .env and fill it in."
+        )
+
+
+def require_totp_credentials() -> None:
+    """Raise a clear error if what token generation needs is missing from .env."""
+    missing = [
+        name
+        for name, value in (("DHAN_CLIENT_ID", DHAN_CLIENT_ID), ("DHAN_PIN", DHAN_PIN))
+        if not value
+    ]
+    if missing:
+        raise RuntimeError(
+            f"Missing in .env: {', '.join(missing)}. "
+            "Add them (see .env.example) to generate a token with TOTP."
         )

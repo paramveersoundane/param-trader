@@ -173,3 +173,64 @@ def test_charges_count_towards_daily_loss(fake):
     with pytest.raises(lo.Blocked):
         lo.place({**BODY, "id": 6}, fake, NOW)
     assert not fake.sent
+
+
+# ---------- limits come from .env (config/settings.py) ----------
+def test_limits_default_to_the_old_fixed_values():
+    from config import settings
+    assert (lo.MAX_LOTS, lo.MAX_ORDERS_PER_DAY, lo.MAX_DAILY_LOSS) == (1, 10, 1500.0)
+    assert (settings.LIVE_MAX_LOTS, settings.LIVE_MAX_ORDERS_PER_DAY, settings.LIVE_MAX_DAILY_LOSS) == (1, 10, 1500.0)
+
+
+def test_env_example_shows_the_defaults():
+    from dotenv import dotenv_values
+
+    from config import settings
+    shown = dotenv_values(settings.ROOT / ".env.example")
+    assert (shown["LIVE_MAX_LOTS"], shown["LIVE_MAX_ORDERS_PER_DAY"], shown["LIVE_MAX_DAILY_LOSS"]) == ("1", "10", "1500")
+
+
+@pytest.mark.parametrize("raw,expected", [("3", 3), ("999", 50), ("0", 1), ("abc", 1), ("", 1), ("nan", 1), ("2.9", 2)])
+def test_lots_value_is_read_safely(monkeypatch, raw, expected):
+    from config import settings
+    monkeypatch.setenv("LIVE_MAX_LOTS", raw)
+    assert int(settings.env_number("LIVE_MAX_LOTS", 1, 1, 50)) == expected
+
+
+@pytest.mark.parametrize("raw,expected", [("2500", 2500.0), ("nan", 1500.0), ("-5", 0.0), ("junk", 1500.0)])
+def test_loss_value_is_read_safely(monkeypatch, raw, expected):
+    from config import settings
+    monkeypatch.setenv("LIVE_MAX_DAILY_LOSS", raw)
+    assert settings.env_number("LIVE_MAX_DAILY_LOSS", 1500.0, 0, 1_000_000) == expected
+
+
+def test_more_lots_means_more_quantity(fake, monkeypatch):
+    monkeypatch.setattr(lo, "MAX_LOTS", 3)
+    monkeypatch.setattr(lo, "MAX_DAILY_LOSS", 5000.0)
+    lo.place(BODY, fake, NOW)
+    assert fake.sent[0]["quantity"] == 195
+
+
+def test_three_lots_hit_the_default_loss_limit(fake, monkeypatch):
+    monkeypatch.setattr(lo, "MAX_LOTS", 3)          # planned loss 10 x 195 + charges is over Rs 1500
+    with pytest.raises(lo.Blocked, match="daily loss limit"):
+        lo.place(BODY, fake, NOW)
+    assert not fake.sent
+
+
+def test_a_lower_loss_limit_blocks(fake, monkeypatch):
+    monkeypatch.setattr(lo, "MAX_DAILY_LOSS", 500.0)
+    with pytest.raises(lo.Blocked, match="Rs 500"):
+        lo.place(BODY, fake, NOW)
+    assert not fake.sent
+
+
+def test_page_shows_the_lot_limit(monkeypatch):
+    import json
+
+    from config import settings
+    from core import live_server
+    monkeypatch.setattr(settings, "LIVE_MAX_LOTS", 4)
+    html = live_server.page_bytes().decode()
+    assert json.loads(html.split("JSON.parse('")[1].split("')")[0])["maxLots"] == 4
+    assert 'id="realLots"' in html and "FLAGS.maxLots" in html

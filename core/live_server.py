@@ -25,7 +25,7 @@ def page_flags() -> dict:
             "spotIndicators": settings.LIVECHART_SPOT_INDICATORS, "slGuide": settings.LIVECHART_SL_GUIDE,
             "llmPrompt": settings.LIVECHART_LLM_PROMPT, "signals": settings.LIVECHART_SIGNALS,
             "paper": settings.LIVECHART_PAPER, "recorderBox": settings.LIVECHART_RECORDER_BOX,
-            "pauseHidden": settings.LIVECHART_PAUSE_HIDDEN,
+            "pauseHidden": settings.LIVECHART_PAUSE_HIDDEN, "maxLots": settings.LIVE_MAX_LOTS,
             "pollMs": int(settings.LIVECHART_POLL_SECONDS * 1000),
             "realPollMs": int(settings.LIVECHART_REAL_POLL_SECONDS * 1000),
             "recorderPollMs": int(settings.LIVECHART_RECORDER_POLL_SECONDS * 1000)}
